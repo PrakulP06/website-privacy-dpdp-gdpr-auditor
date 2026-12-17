@@ -1,0 +1,12 @@
+{
+    "actorOutputSchemaVersion": 1,
+    "title": "Website Privacy, Cookie & DPDP/GDPR Audit Output",
+    "type": "object",
+    "properties": {
+        "overview": {
+            "type": "string",
+            "title": "Privacy Audit Overview",
+            "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+        }
+    }
+}
