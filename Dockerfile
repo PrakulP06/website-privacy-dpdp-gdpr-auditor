@@ -1,6 +1,6 @@
 FROM apify/actor-node-playwright-chrome:20
 
-COPY package*.json ./
+COPY --chown=myuser:myuser package*.json ./
 
 RUN npm --quiet set progress=false \
     && npm install --omit=dev --omit=optional \
@@ -8,6 +8,6 @@ RUN npm --quiet set progress=false \
     && (npm list --omit=dev --all || true) \
     && rm -rf ~/.npm
 
-COPY . ./
+COPY --chown=myuser:myuser . ./
 
 CMD npm start --silent
