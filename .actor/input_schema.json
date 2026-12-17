@@ -1,0 +1,25 @@
+{
+    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor Input",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "targetUrl": {
+            "title": "Target URL",
+            "type": "string",
+            "description": "The full HTTP/HTTPS URL of the website page to audit on initial load.",
+            "editor": "textfield",
+            "pattern": "^https?://.+",
+            "prefill": "https://example.com"
+        },
+        "waitSeconds": {
+            "title": "Wait Seconds After Load",
+            "type": "integer",
+            "description": "Number of seconds to wait after DOMContentLoaded so deferred trackers, CMP banners, and cookies can initialize.",
+            "default": 3,
+            "minimum": 0,
+            "maximum": 60,
+            "editor": "number"
+        }
+    },
+    "required": ["targetUrl"]
+}

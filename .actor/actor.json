@@ -1,0 +1,36 @@
+{
+    "actorSpecification": 1,
+    "name": "website-privacy-cookie-dpdp-gdpr-auditor",
+    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor",
+    "description": "Audits any target URL on initial page load for first-party vs. third-party cookies, pre-consent analytics/ad/session-replay trackers, cookie consent banners (CMPs), privacy policy links, and DPDP/GDPR compliance risks.",
+    "version": "0.1",
+    "buildTag": "latest",
+    "input": "./input_schema.json",
+    "dockerfile": "../Dockerfile",
+    "storages": {
+        "dataset": {
+            "actorSpecification": 1,
+            "views": {
+                "overview": {
+                    "title": "Privacy Audit Overview",
+                    "transformation": {
+                        "fields": [
+                            "scannedUrl",
+                            "complianceRiskLevel",
+                            "hasConsentBanner",
+                            "hasPrivacyPolicyLink",
+                            "totalCookies",
+                            "thirdPartyCookiesCount",
+                            "detectedTrackers",
+                            "findings",
+                            "timestamp"
+                        ]
+                    },
+                    "display": {
+                        "component": "table"
+                    }
+                }
+            }
+        }
+    }
+}
