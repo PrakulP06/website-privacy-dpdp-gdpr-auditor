@@ -1,32 +1,33 @@
-# Website Privacy, Cookie & DPDP/GDPR Tracker Auditor
+# Website Privacy, Cookie, GDPR Auditor & DPDP Auditor
 
-**Check if any website tracks visitors before consent—and verify whether clicking "Reject All" actually stops the trackers.**
+**An automated GDPR Auditor, DPDP Auditor, and website cookie scanner that checks if any site tracks visitors before consent—and compares Pre-Consent vs. "Reject All" vs. "Accept All" in one run.**
 
-This vendor-neutral **GDPR cookie compliance checker** and **India DPDP Act website privacy scanner** launches real headless Chromium (`PlaywrightCrawler`) in isolated incognito sessions to audit both **cold pre-consent page loads** and **post-rejection behavior**, outputting clean spreadsheets, JSON/API data, and a **print-ready Executive HTML Report (`REPORT.html`)**.
+Whether you need a **GDPR cookie checker**, an **India DPDP compliance checker**, or a **website tracker detector**, this vendor-neutral privacy scanner launches real headless Chromium (`PlaywrightCrawler`) in isolated incognito sessions to run a **3-way consent audit**, verify **DPDP consent-withdrawal controls**, capture **visual proof screenshots**, and generate **clean styled Excel workbooks (`AUDIT_REPORT.xlsx`)** plus a **print/PDF-ready Executive HTML Report (`REPORT.html`)**.
 
 ---
 
-## Why This Beats Basic & Static Cookie Scanners
+## Why Choose This GDPR Auditor & DPDP Auditor?
 
-Most cheap scanners only fetch static HTML or stop after checking whether a cookie banner exists. Modern tag managers inject pixels dynamically—and many broken CMP banners keep firing trackers even after a visitor clicks **Reject All**.
+Most cheap scanners dump ugly flattened spreadsheets, skip JavaScript-injected pixels, and never test what happens after clicking **Reject All** or **Accept All**.
 
-- **Pre-Consent + "Reject All" Enforcement Testing:** Captures trackers and cookies before any click, then automatically clicks **Reject All / Decline**, reloads with preference cookies preserved, and verifies whether trackers actually stopped.
-- **Banner Dark-Pattern Detection:** Checks whether a visible banner gives visitors an equal first-layer **Reject / Decline** button alongside Accept.
+- **3-Way Consent Enforcement Comparison:** Audits every page across three isolated states—**(1) Pre-Consent Cold Load**, **(2) After Clicking "Reject All"**, and **(3) After Clicking "Accept All"**—to prove whether your CMP actually blocks trackers on rejection and activates them on acceptance.
+- **India DPDP Easy-Withdrawal Check:** Verifies whether a persistent **"Manage Cookies / Withdraw Consent"** icon or link remains visible after dismissing the banner (required under **India DPDP Act Sec. 6(4)**).
+- **Visual Proof Screenshots (`SCREENSHOT_*.jpg` + Embedded in `REPORT.html`):** Captures a clean viewport screenshot of each site on cold load so agencies and consultants have instant visual proof of missing or dark-pattern banners.
+- **Clean, Multi-Tab Styled Excel Workbook (`AUDIT_REPORT.xlsx`) + Flat Dataset Exports:** Eliminates messy `/0` `/1` spreadsheet columns! Both Apify's native Excel/CSV export and the downloadable **`AUDIT_REPORT.xlsx`** (with 4 tabs: *Executive Summary*, *Site Audits*, *Detected Trackers*, and *Cookie Inventory*) are clean and client-ready out of the box.
+- **Banner Dark-Pattern Detection:** Flags banners missing an equal first-layer **Reject / Decline** button alongside Accept.
 - **18 Major Ad, Analytics & Session-Replay Vendors:** Detects Google Analytics / GTM, Google Ads Conversion, Meta Pixel, Microsoft Clarity, Hotjar, TikTok Pixel, LinkedIn Insight, Pinterest Tag, X (Twitter) Pixel, Snapchat Pixel, Mixpanel, Segment, Amplitude, PostHog, Heap, FullStory, HubSpot, and DoubleClick.
-- **Cookies, Lifetimes & Browser Storage Audit:** Classifies first-party vs. third-party cookies (supporting `.co.uk`, `.co.in`, etc.), flags cookies expiring beyond 365 days, and inspects `localStorage`/`sessionStorage` for tracking keys (`_ga`, `_fbp`, `_clck`, `_hj`, `mp_`, `ajs_`, etc.).
-- **Google Consent Mode v2 Check:** Inspects `dataLayer` and inline `gtag('consent', 'default', ...)` configuration for `Default Denied` vs. `Default Granted`.
-- **Batch URLs, Multi-Page Crawling & Proxy Support:** Audit one URL (`targetUrl`) or hundreds of websites (`startUrls`), optionally crawl high-value internal pages (`/pricing`, `/checkout`, `/privacy`, `/signup`, `/contact`), and enable Apify Proxy for WAF-protected sites.
-- **Client-Ready Reports (No Ugly Spreadsheets):** Exports clean summary columns for Excel/CSV plus a styled **`REPORT.html`** you can open and save directly as a client PDF.
+- **Cookies, Lifetimes, Browser Storage & Consent Mode v2:** Classifies first-party vs. third-party cookies (supporting `.co.uk`, `.co.in`, etc.), flags cookies expiring beyond 365 days, inspects `localStorage`/`sessionStorage` tracking keys, and checks Google Consent Mode v2 (`Default Denied` vs. `Default Granted`).
+- **Batch URLs, Multi-Page Crawling & Proxy Support:** Scan one URL (`targetUrl`) or hundreds of websites (`startUrls`), crawl key internal pages (`/pricing`, `/checkout`, `/privacy`, `/signup`, `/contact`), and enable Apify Proxy for WAF-protected sites.
 
 ---
 
 ## Who Is This For?
 
-- **Marketing & Web Agencies:** Audit client sites before launch, catch silent pixel leaks, and deliver polished `REPORT.html` / PDF compliance reports.
-- **Indian Startups & Data Fiduciaries (DPDP Act Readiness):** Verify explicit opt-in compliance and privacy notice links under India's **DPDP Act (Sections 5 & 6)** and **DPDP Rules**.
-- **EU / UK Businesses & DPOs (GDPR / ePrivacy):** Catch pre-consent cookies, Consent Mode v2 misconfigurations, excessive cookie lifetimes, and missing first-layer Reject buttons.
-- **Privacy & SEO Consultants:** Run batch audits across prospect domains and generate structured, score-ranked compliance findings.
-- **QA & DevOps Engineers:** Schedule recurring scans or trigger runs via REST API, Make, Zapier, or n8n after website deployments.
+- **Marketing & Web Agencies:** Audit client sites before launch and deliver polished **Excel (`AUDIT_REPORT.xlsx`)** and **HTML/PDF (`REPORT.html`)** reports with visual screenshots.
+- **Indian Startups & Data Fiduciaries (DPDP Act Readiness):** Verify explicit opt-in, privacy notice links, and easy consent withdrawal under India's **DPDP Act (Sections 5 & 6)**.
+- **EU / UK Businesses & DPOs (GDPR / ePrivacy):** Catch pre-consent cookies, Reject-All failures, Consent Mode v2 misconfigurations, excessive cookie lifetimes, and dark patterns.
+- **Privacy & SEO Consultants:** Run batch audits across prospect domains and generate clean, score-ranked client deliverables.
+- **QA & DevOps Engineers:** Schedule recurring scans or automate checks via REST API, Make, Zapier, or n8n.
 
 ---
 
@@ -37,99 +38,76 @@ Most cheap scanners only fetch static HTML or stop after checking whether a cook
 | **`targetUrl`** | `string` | `https://example.com` | Single `http://` or `https://` URL to audit (use this or `startUrls`). |
 | **`startUrls`** | `array` | `[]` | Batch list of URLs to audit in a single run. |
 | **`maxPagesPerSite`** | `integer` | `1` | Pages to audit per site (`1` = landing page only; up to `50` crawls key internal routes). |
-| **`testRejectConsent`** | `boolean` | `true` | Automatically clicks **Reject All / Decline** (when present) and verifies whether trackers stop. |
+| **`testRejectConsent`** | `boolean` | `true` | Runs the 3-way consent test (Reject All + Accept All + DPDP withdrawal check) when a banner is detected. |
+| **`captureScreenshots`** | `boolean` | `true` | Saves cold-load screenshots and embeds them into `REPORT.html`. |
 | **`waitSeconds`** | `integer` | `3` | Seconds (`0`–`60`) to wait after `DOMContentLoaded` for deferred tags and CMPs. |
 | **`proxyConfiguration`** | `object` | Off | Optional Apify Proxy settings for bot-protected websites. |
 
-### Example Input
-
-```json
-{
-  "targetUrl": "https://example-shop.com",
-  "maxPagesPerSite": 3,
-  "testRejectConsent": true,
-  "waitSeconds": 3
-}
-```
-
 ---
 
-## Output & Reports
+## Output & Client-Ready Deliverables
 
-Every run produces:
-1. **Structured Dataset (JSON, CSV, Excel, JSONL, API)** — including both detailed arrays and flat Excel-ready summary columns (`detectedTrackersSummary`, `findingsSummary`).
-2. **Executive HTML Report (`REPORT.html`)** — open directly in Apify's Output/Storage tab and print to PDF for clients.
-3. **Run Summary (`SUMMARY.json`)** — quick breakdown of audited pages by High / Medium / Low risk.
+Every run generates:
+1. **Clean Table / CSV / Excel Dataset (`Privacy Audit Overview`)** — 100% flat columns with zero ugly `/0` array sprawl.
+2. **Styled Excel Workbook (`AUDIT_REPORT.xlsx`)** — 4 formatted worksheets (*Executive Summary*, *Site Audits*, *Detected Trackers*, *Cookie Inventory*) with color-coded risk badges and frozen headers.
+3. **Executive HTML Report (`REPORT.html`)** — includes the **3-Way Comparison Matrix** and **embedded visual screenshots** (ready to print/save as PDF).
+4. **Developer JSON (`DETAILS.json` & `SUMMARY.json`)** — complete nested tracker, cookie, and storage arrays for API pipelines.
 
-### Example Dataset Item
+### Example Dataset Record
 
 ```json
 {
   "scannedUrl": "https://example-shop.com/",
-  "timestamp": "2026-12-18T02:30:00.000Z",
   "complianceRiskLevel": "High",
-  "complianceScore": 45,
+  "complianceScore": 35,
+  "threeWayComparison": "Pre-Consent: 2 | Reject: 1 (Violated) | Accept: 3 (Activated)",
   "hasConsentBanner": true,
   "detectedCmp": "OneTrust",
   "hasFirstLayerRejectButton": true,
   "consentRespectStatus": "Violated",
-  "postRejectTrackersCount": 1,
-  "postRejectThirdPartyCookiesCount": 0,
+  "acceptConsentStatus": "Activated",
+  "hasConsentWithdrawalControl": false,
   "hasPrivacyPolicyLink": true,
   "consentModeV2": "Default Denied",
   "totalCookies": 3,
-  "firstPartyCookiesCount": 2,
   "thirdPartyCookiesCount": 1,
-  "excessiveLifetimeCookiesCount": 1,
-  "storageTrackingKeysCount": 2,
   "detectedTrackersSummary": "Google Analytics / GTM (3), Meta Pixel (2)",
-  "findingsSummary": "Pre-consent tracking violation... | Consent rejection ignored..."
+  "findingsSummary": "1. Pre-consent tracking violation... | 2. Consent rejection ignored...",
+  "screenshotFile": "SCREENSHOT_1.jpg",
+  "timestamp": "2026-12-18T03:00:00.000Z"
 }
 ```
-
-### Privacy Score (`0`–`100`) & Risk Levels
-- **`High` Risk:** Pre-consent trackers fired, third-party cookies were set before consent, "Reject All" failed to block trackers, or overall score dropped below `65`.
-- **`Medium` Risk:** No pre-consent trackers or third-party cookies, but a Privacy Policy link is missing, storage keys/first-party cookies lack a banner, or a first-layer Reject button is missing.
-- **`Low` Risk:** Clean initial load with no pre-consent trackers, third-party cookies, or dark patterns, and a Privacy Policy link is present.
 
 ---
 
 ## Frequently Asked Questions (FAQ)
 
-### Does this test both initial load AND clicking "Reject All"?
-Yes. It inspects initial cold-load network requests, cookies, storage, and DOM banners first—and when `testRejectConsent` is enabled, it clicks **Reject All / Decline**, reloads with preference cookies intact, and checks whether trackers actually stopped.
+### How does this GDPR Auditor & DPDP Auditor test websites?
+Each page is tested in clean incognito browser contexts across **(1) initial cold load**, **(2) after clicking Reject All**, and **(3) after clicking Accept All**—so this **GDPR cookie checker** and **DPDP scanner** shows exact tracker and cookie counts at every stage.
 
-### Does this work for both EU GDPR and India's DPDP Act?
-Yes. Both **EU GDPR / ePrivacy** and **India's DPDP Act (Sections 5 & 6)** require clear prior notice and affirmative opt-in before non-essential tracking begins.
+### Does this fix Apify's messy Excel export?
+Yes. Both the main Dataset export (now 100% flat with zero `/0` array columns) and the dedicated multi-tab **`AUDIT_REPORT.xlsx`** file export cleanly to Microsoft Excel.
 
-### Which CMPs and banners are detected?
-OneTrust, Cookiebot, CookieYes, Didomi, Quantcast, open Shadow DOM CMPs, iframe banners, and visible generic cookie consent banners.
-
-### How do I share clean reports with non-technical clients?
-Open **`REPORT.html`** from the run's **Output / Storage** tab to view or print a clean client-ready PDF, or export the **Privacy Audit Overview** table to Excel/CSV (which now includes flat `detectedTrackersSummary` and `findingsSummary` columns).
+### What is the India DPDP consent withdrawal check?
+After clicking Accept or Reject to dismiss the banner, the scanner checks whether a persistent **"Manage Cookies / Cookie Settings / Withdraw Consent"** icon or link remains accessible on the page, matching India DPDP Act Sec. 6(4).
 
 ---
 
-## What's New in v0.2 (Upgraded from v0.1)
+## What's New in v0.3
 
-Compared to v0.1 (single-URL pre-consent check only), **v0.2** adds:
-- **Interactive "Reject All" Verification:** Automatically clicks Reject/Decline and reloads to verify whether trackers actually stopped firing.
-- **Dark-Pattern Audit:** Checks whether an equal first-layer Reject button exists alongside Accept.
-- **Batch & Multi-Page Crawling:** Added `startUrls` (multiple domains) and `maxPagesPerSite` (up to 50 internal pages per site).
-- **Doubled Tracker Coverage (9 → 18 Vendors):** Added Google Ads Conversion, HubSpot, Amplitude, PostHog, Heap, FullStory, Pinterest Tag, X/Twitter Pixel, and Snapchat Pixel.
-- **Cookie Lifetime & Browser Storage Audit:** Flags cookies expiring >365 days and tracking keys written to `localStorage`/`sessionStorage`.
-- **Google Consent Mode v2 Check:** Detects `Default Denied` vs. `Default Granted` configurations.
-- **0–100 Privacy Health Score & Proxy Support:** Added numeric scoring plus optional `proxyConfiguration` (Apify Proxy).
-- **Client-Ready Exports:** Added flat Excel summary columns (`detectedTrackersSummary`, `findingsSummary`), `SUMMARY.json`, and a printable **`REPORT.html`**.
+- **Clean Styled Multi-Tab Excel Workbook (`AUDIT_REPORT.xlsx`) + Flat Dataset:** Eliminates nested `/0` column clutter in Excel exports and separates Trackers & Cookies into clean worksheets.
+- **3-Way Consent Comparison:** Tests **Pre-Consent** vs. **After Reject All** vs. **After Accept All** in isolated contexts.
+- **India DPDP Easy-Withdrawal Check:** Verifies whether a persistent preference/withdrawal control remains visible after dismissing the banner.
+- **Visual Proof Screenshots:** Captures cold-load screenshots (`SCREENSHOT_*.jpg`) and embeds them directly inside `REPORT.html`.
 
 ---
 
 ## Get Started
 
-Click **Try for free**, enter one URL in `targetUrl` (or a batch list in `startUrls`), and run your first **v0.2 DPDP & GDPR audit** in seconds.
+Click **Try for free**, enter a URL in `targetUrl` (or a batch list in `startUrls`), and download your clean **Excel (`AUDIT_REPORT.xlsx`)** and **HTML/PDF (`REPORT.html`)** audit in seconds.
 
 ---
 
 ## Disclaimer
 
-This Actor provides an automated technical diagnostic of initial-load and post-reject network requests, cookies, storage keys, and visible DOM disclosures. It does not constitute formal legal advice.
+This Actor provides an automated technical diagnostic of network requests, cookies, storage keys, screenshots, and visible DOM disclosures. It does not constitute formal legal advice.

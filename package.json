@@ -1,6 +1,6 @@
 {
     "name": "website-privacy-cookie-dpdp-gdpr-auditor",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "type": "module",
     "description": "Apify Actor that audits websites for pre-consent cookies, third-party trackers, CMP consent banners, and privacy policy links under DPDP/GDPR rules.",
     "main": "src/main.js",
@@ -11,6 +11,7 @@
     "dependencies": {
         "apify": "^3.2.0",
         "crawlee": "^3.11.0",
+        "exceljs": "^4.4.0",
         "playwright": "*"
     },
     "engines": {

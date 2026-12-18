@@ -5,9 +5,11 @@ import {
     classifyRequestForTrackers,
     detectStorageTrackers,
     evaluateCompliance,
+    formatThreeWayComparison,
     getRegistrableDomain,
     serializeTrackers,
 } from './auditor.js';
+import { generateExcelWorkbook } from './excelReport.js';
 import { generateHtmlReport } from './report.js';
 
 const KNOWN_REJECT_SELECTORS = [
@@ -18,6 +20,28 @@ const KNOWN_REJECT_SELECTORS = [
     '.cky-btn-reject',
     '#didomi-notice-disagree-button',
     '.qc-cmp2-summary-buttons button[mode="secondary"]',
+];
+
+const KNOWN_ACCEPT_SELECTORS = [
+    '#onetrust-accept-btn-handler',
+    '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
+    '#CybotCookiebotDialogBodyButtonAccept',
+    '[data-cky-tag="accept-button"]',
+    '.cky-btn-accept',
+    '#didomi-notice-agree-button',
+    '.qc-cmp2-summary-buttons button[mode="primary"]',
+];
+
+const KNOWN_WITHDRAWAL_SELECTORS = [
+    '#ot-sdk-btn-floating',
+    '.ot-sdk-show-settings',
+    '#onetrust-pc-btn-handler',
+    '#CookiebotWidget',
+    '.CookiebotWidget-open',
+    '.cky-btn-revisit',
+    '[data-cky-tag="revisit-consent"]',
+    '#didomi-popup-open-button',
+    '.qc-cmp-persistent-link',
 ];
 
 const HIGH_VALUE_PATH_PATTERN = /\/(privacy|cookie|cookies|pricing|plans|checkout|cart|signup|register|login|contact|about|terms)/i;
@@ -96,7 +120,6 @@ async function inspectConsentBanner(page) {
             }
         }
 
-        // Check open Shadow DOM roots (e.g. Usercentrics / modern web-component CMPs).
         const allNodes = document.querySelectorAll('*');
         for (const host of allNodes) {
             if (!host.shadowRoot) continue;
@@ -191,15 +214,17 @@ async function inspectConsentBanner(page) {
 }
 
 /**
- * Click a visible "Reject All / Decline" consent control if available across main page or frames.
+ * Click a consent action button (Reject or Accept) across main frame or child frames.
  * @param {import('playwright').Page} page
+ * @param {string[]} selectors
+ * @param {RegExp} textRegex
  * @returns {Promise<boolean>}
  */
-async function clickRejectConsentButton(page) {
+async function clickConsentButton(page, selectors, textRegex) {
     const frames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())];
 
     for (const frame of frames) {
-        for (const selector of KNOWN_REJECT_SELECTORS) {
+        for (const selector of selectors) {
             try {
                 const locator = frame.locator(selector).first();
                 if (await locator.isVisible({ timeout: 400 })) {
@@ -207,15 +232,17 @@ async function clickRejectConsentButton(page) {
                     return true;
                 }
             } catch {
-                // Selector not present/clickable in this frame; try next.
+                // Try next selector.
             }
         }
     }
 
-    const rejectTextRegex = /^\s*(reject all|decline all|deny all|refuse all|reject|decline|only necessary|essential only|accept only essential|use necessary cookies only|continue without accepting)\s*$/i;
     for (const frame of frames) {
         try {
-            const buttonLocator = frame.locator('button, a[role="button"], [role="button"], input[type="button"]').filter({ hasText: rejectTextRegex }).first();
+            const buttonLocator = frame
+                .locator('button, a[role="button"], [role="button"], input[type="button"], input[type="submit"]')
+                .filter({ hasText: textRegex })
+                .first();
             if (await buttonLocator.isVisible({ timeout: 400 })) {
                 await buttonLocator.click({ timeout: 2500 });
                 return true;
@@ -229,27 +256,73 @@ async function clickRejectConsentButton(page) {
 }
 
 /**
- * Verify whether trackers or third-party cookies continue firing after clicking Reject All.
- * Preserves first-party CMP preference cookies while clearing pre-existing third-party cookies before reload.
- * @param {object} params
- * @param {import('playwright').Page} params.page
- * @param {number} params.waitSeconds
- * @param {string[]} params.firstPartyHosts
- * @returns {Promise<{ consentRespectStatus: string, postRejectTrackers: Array<any>, postRejectThirdPartyCookiesCount: number }>}
+ * Check whether a persistent DPDP consent-withdrawal / preference-revisit widget or link is visible after banner dismissal.
+ * @param {import('playwright').Page} page
+ * @returns {Promise<boolean>}
+ */
+async function detectConsentWithdrawalControl(page) {
+    return page.evaluate((knownSelectors) => {
+        const isElementVisible = (el) => {
+            if (!el) return false;
+            const style = window.getComputedStyle(el);
+            if (
+                style.display === 'none' ||
+                style.visibility === 'hidden' ||
+                parseFloat(style.opacity || '1') === 0
+            ) {
+                return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+        };
+
+        for (const selector of knownSelectors) {
+            const el = document.querySelector(selector);
+            if (el && isElementVisible(el)) {
+                return true;
+            }
+        }
+
+        const withdrawalPattern = /\b(cookie settings|manage cookies|manage preferences|privacy preferences|consent preferences|withdraw consent|cookie preferences|your privacy choices|change consent|cookie choices)\b/i;
+        const controls = document.querySelectorAll('button, a, [role="button"]');
+        for (const ctrl of controls) {
+            if (!isElementVisible(ctrl)) continue;
+            const label = [
+                ctrl.innerText || ctrl.textContent || '',
+                ctrl.getAttribute('aria-label') || '',
+                ctrl.getAttribute('title') || '',
+            ]
+                .join(' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            if (withdrawalPattern.test(label)) {
+                return true;
+            }
+        }
+
+        return false;
+    }, KNOWN_WITHDRAWAL_SELECTORS);
+}
+
+/**
+ * Pass 2: Click Reject All, preserve first-party CMP cookies, reload, and verify tracker blocking + DPDP withdrawal control.
  */
 async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts }) {
-    const clicked = await clickRejectConsentButton(page);
+    const rejectRegex = /^\s*(reject all|decline all|deny all|refuse all|reject|decline|only necessary|essential only|accept only essential|use necessary cookies only|continue without accepting)\s*$/i;
+    const clicked = await clickConsentButton(page, KNOWN_REJECT_SELECTORS, rejectRegex);
+
     if (!clicked) {
         return {
             consentRespectStatus: 'No Reject Button',
             postRejectTrackers: [],
             postRejectThirdPartyCookiesCount: 0,
+            withdrawalControlVisible: await detectConsentWithdrawalControl(page),
         };
     }
 
     await page.waitForTimeout(1000);
 
-    // Preserve first-party cookies (which store CMP rejection state) and drop pre-existing third-party cookies.
     const existingCookies = await page.context().cookies();
     const { cookies: classified } = analyzeCookies(existingCookies, firstPartyHosts);
     const firstPartyKeepList = existingCookies
@@ -270,7 +343,7 @@ async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts 
         try {
             await page.context().addCookies(firstPartyKeepList);
         } catch {
-            // If Chromium rejects any cookie attribute, proceed cleanly with reload.
+            // Proceed safely even if a browser cookie attribute cannot be re-added.
         }
     }
 
@@ -284,7 +357,7 @@ async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts 
             await page.waitForTimeout(waitSeconds * 1000);
         }
     } catch {
-        // If reload fails on a strict site, inspect whatever requests/cookies occurred.
+        // Inspect captured activity even on reload timeout.
     } finally {
         page.off('request', listener);
     }
@@ -292,6 +365,7 @@ async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts 
     const postCookies = await page.context().cookies();
     const postCookieStats = analyzeCookies(postCookies, firstPartyHosts);
     const postRejectTrackers = serializeTrackers(postRejectHits);
+    const withdrawalControlVisible = await detectConsentWithdrawalControl(page);
 
     const violated = postRejectTrackers.length > 0 || postCookieStats.thirdPartyCookiesCount > 0;
 
@@ -299,7 +373,69 @@ async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts 
         consentRespectStatus: violated ? 'Violated' : 'Respected',
         postRejectTrackers,
         postRejectThirdPartyCookiesCount: postCookieStats.thirdPartyCookiesCount,
+        withdrawalControlVisible,
     };
+}
+
+/**
+ * Pass 3: Open an isolated incognito context on the same browser, click Accept All,
+ * and verify post-accept tracker activation + DPDP withdrawal control.
+ */
+async function verifyAcceptConsentBehavior({ browser, targetUrl, waitSeconds, firstPartyHosts }) {
+    const acceptContext = await browser.newContext();
+    const acceptPage = await acceptContext.newPage();
+    const postAcceptHits = new Map();
+
+    try {
+        await acceptPage.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        if (waitSeconds > 0) {
+            await acceptPage.waitForTimeout(Math.min(waitSeconds, 3) * 1000);
+        }
+
+        const acceptRegex = /^\s*(accept all|accept cookies|accept|agree|allow all|allow cookies|i agree|got it|allow)\s*$/i;
+        acceptPage.on('request', (req) => classifyRequestForTrackers(req.url(), postAcceptHits));
+
+        const clicked = await clickConsentButton(acceptPage, KNOWN_ACCEPT_SELECTORS, acceptRegex);
+        if (!clicked) {
+            return {
+                acceptConsentStatus: 'No Accept Button',
+                postAcceptTrackers: [],
+                postAcceptThirdPartyCookiesCount: 0,
+                withdrawalControlVisible: false,
+            };
+        }
+
+        await acceptPage.waitForTimeout(Math.max(1500, waitSeconds * 1000));
+        try {
+            await acceptPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+            if (waitSeconds > 0) {
+                await acceptPage.waitForTimeout(waitSeconds * 1000);
+            }
+        } catch {
+            // Keep requests captured prior to reload timeout.
+        }
+
+        const postCookies = await acceptContext.cookies();
+        const postCookieStats = analyzeCookies(postCookies, firstPartyHosts);
+        const postAcceptTrackers = serializeTrackers(postAcceptHits);
+        const withdrawalControlVisible = await detectConsentWithdrawalControl(acceptPage);
+
+        return {
+            acceptConsentStatus: postAcceptTrackers.length > 0 ? 'Activated' : 'No Trackers Triggered',
+            postAcceptTrackers,
+            postAcceptThirdPartyCookiesCount: postCookieStats.thirdPartyCookiesCount,
+            withdrawalControlVisible,
+        };
+    } catch {
+        return {
+            acceptConsentStatus: 'Test Error',
+            postAcceptTrackers: serializeTrackers(postAcceptHits),
+            postAcceptThirdPartyCookiesCount: 0,
+            withdrawalControlVisible: false,
+        };
+    } finally {
+        await acceptContext.close();
+    }
 }
 
 /**
@@ -372,11 +508,6 @@ async function detectConsentModeV2(page) {
 
 /**
  * Extract same-site internal URLs for optional multi-page crawling, prioritizing compliance & funnel routes.
- * @param {import('playwright').Page} page
- * @param {string} currentUrl
- * @param {string} siteRoot
- * @param {number} limit
- * @returns {Promise<string[]>}
  */
 async function collectSameSiteLinks(page, currentUrl, siteRoot, limit) {
     if (limit <= 0) return [];
@@ -416,8 +547,6 @@ async function collectSameSiteLinks(page, currentUrl, siteRoot, limit) {
 
 /**
  * Read localStorage and sessionStorage keys safely from the active page.
- * @param {import('playwright').Page} page
- * @returns {Promise<string[]>}
  */
 async function readBrowserStorageKeys(page) {
     try {
@@ -447,7 +576,7 @@ async function readBrowserStorageKeys(page) {
 }
 
 /**
- * Normalize and validate Actor input (supporting both single `targetUrl` and batch `startUrls`).
+ * Normalize and validate Actor input.
  */
 async function resolveInput() {
     const rawInput = (await Actor.getInput()) || {};
@@ -503,7 +632,8 @@ async function resolveInput() {
         : Number.parseInt(String(rawInput.maxPagesPerSite ?? 1), 10);
     const maxPagesPerSite = Number.isFinite(parsedMaxPages) ? Math.min(Math.max(parsedMaxPages, 1), 50) : 1;
 
-    const testRejectConsent = rawInput.testRejectConsent !== false;
+    const testConsentFlows = rawInput.testRejectConsent !== false && rawInput.testConsentFlows !== false;
+    const captureScreenshots = rawInput.captureScreenshots !== false;
     const proxyConfiguration = rawInput.proxyConfiguration
         ? await Actor.createProxyConfiguration(rawInput.proxyConfiguration)
         : undefined;
@@ -512,7 +642,8 @@ async function resolveInput() {
         seedUrls: normalizedUrls,
         waitSeconds,
         maxPagesPerSite,
-        testRejectConsent,
+        testConsentFlows,
+        captureScreenshots,
         proxyConfiguration,
     };
 }
@@ -524,7 +655,8 @@ try {
         seedUrls,
         waitSeconds,
         maxPagesPerSite,
-        testRejectConsent,
+        testConsentFlows,
+        captureScreenshots,
         proxyConfiguration,
     } = await resolveInput();
 
@@ -533,7 +665,7 @@ try {
     /** @type {Map<string, number>} */
     const enqueuedCountBySite = new Map();
     /** @type {Array<Record<string, any>>} */
-    const allAuditResults = [];
+    const detailedAuditResults = [];
     let failedCount = 0;
 
     const initialRequests = seedUrls.map((url) => {
@@ -553,7 +685,7 @@ try {
         maxConcurrency: 3,
         maxRequestRetries: 1,
         navigationTimeoutSecs: 45,
-        requestHandlerTimeoutSecs: Math.max(90, waitSeconds * 2 + 60),
+        requestHandlerTimeoutSecs: Math.max(120, waitSeconds * 4 + 75),
         launchContext: {
             useIncognitoPages: true,
             launchOptions: {
@@ -584,6 +716,7 @@ try {
             const finalHostname = new URL(finalUrl).hostname.toLowerCase();
             const firstPartyHosts = Array.from(new Set([initialHostname, finalHostname]));
 
+            // Pass 1: Cold pre-consent inspection + screenshot.
             const rawCookies = await page.context().cookies();
             const cookieStats = analyzeCookies(rawCookies, firstPartyHosts);
             const storageKeys = await readBrowserStorageKeys(page);
@@ -593,11 +726,24 @@ try {
             const hasPrivacyPolicyLink = await detectPrivacyPolicyLink(page);
             const consentModeV2 = await detectConsentModeV2(page);
 
+            let screenshotBase64 = null;
+            let screenshotKey = null;
+            if (captureScreenshots) {
+                try {
+                    const screenshotBuffer = await page.screenshot({ type: 'jpeg', quality: 75, fullPage: false });
+                    screenshotBase64 = screenshotBuffer.toString('base64');
+                    screenshotKey = `SCREENSHOT_${detailedAuditResults.length + 1}.jpg`;
+                    await Actor.setValue(screenshotKey, screenshotBuffer, { contentType: 'image/jpeg' });
+                } catch {
+                    // Non-fatal if screenshot capture fails on an edge page.
+                }
+            }
+
             const trackerHits = requestTrackersByKey.get(request.uniqueKey) ?? new Map();
             requestTrackersByKey.delete(request.uniqueKey);
             const detectedTrackers = serializeTrackers(trackerHits);
 
-            // Queue additional same-site pages BEFORE clicking Reject All mutates page state.
+            // Queue additional same-site pages BEFORE interactive consent clicks mutate page state.
             const siteRoot = request.userData.siteRoot || getRegistrableDomain(finalHostname);
             const alreadyEnqueued = enqueuedCountBySite.get(siteRoot) ?? 1;
             const remainingBudget = maxPagesPerSite - alreadyEnqueued;
@@ -615,18 +761,44 @@ try {
                 }
             }
 
+            // Pass 2 & Pass 3: 3-Way Consent Comparison (Reject All + Accept All) & India DPDP Withdrawal Check.
             let rejectCheck = {
                 consentRespectStatus: bannerInfo.hasConsentBanner ? 'Not Tested' : 'No Banner',
                 postRejectTrackers: [],
                 postRejectThirdPartyCookiesCount: 0,
+                withdrawalControlVisible: false,
             };
 
-            if (testRejectConsent && bannerInfo.hasConsentBanner) {
-                rejectCheck = await verifyRejectConsentBehavior({
+            let acceptCheck = {
+                acceptConsentStatus: bannerInfo.hasConsentBanner ? 'Not Tested' : 'No Banner',
+                postAcceptTrackers: [],
+                postAcceptThirdPartyCookiesCount: 0,
+                withdrawalControlVisible: false,
+            };
+
+            let hasConsentWithdrawalControl = null;
+
+            if (testConsentFlows && bannerInfo.hasConsentBanner) {
+                const browser = page.context().browser();
+                const acceptPromise = browser
+                    ? verifyAcceptConsentBehavior({
+                          browser,
+                          targetUrl: finalUrl,
+                          waitSeconds,
+                          firstPartyHosts,
+                      })
+                    : Promise.resolve(acceptCheck);
+
+                const rejectPromise = verifyRejectConsentBehavior({
                     page,
                     waitSeconds,
                     firstPartyHosts,
                 });
+
+                [rejectCheck, acceptCheck] = await Promise.all([rejectPromise, acceptPromise]);
+                hasConsentWithdrawalControl = Boolean(
+                    rejectCheck.withdrawalControlVisible || acceptCheck.withdrawalControlVisible
+                );
             }
 
             const { complianceRiskLevel, complianceScore, findings } = evaluateCompliance({
@@ -636,6 +808,8 @@ try {
                 consentRespectStatus: rejectCheck.consentRespectStatus,
                 postRejectTrackers: rejectCheck.postRejectTrackers,
                 postRejectThirdPartyCookiesCount: rejectCheck.postRejectThirdPartyCookiesCount,
+                acceptConsentStatus: acceptCheck.acceptConsentStatus,
+                hasConsentWithdrawalControl,
                 hasPrivacyPolicyLink,
                 totalCookies: cookieStats.totalCookies,
                 thirdPartyCookiesCount: cookieStats.thirdPartyCookiesCount,
@@ -645,17 +819,33 @@ try {
                 detectedTrackers,
             });
 
-            const auditResult = {
+            const detectedTrackersSummary =
+                detectedTrackers.map((t) => `${t.name} (${t.requestCount})`).join(', ') || 'None';
+            const postRejectTrackersSummary =
+                rejectCheck.postRejectTrackers.map((t) => `${t.name} (${t.requestCount})`).join(', ') || 'None';
+            const postAcceptTrackersSummary =
+                acceptCheck.postAcceptTrackers.map((t) => `${t.name} (${t.requestCount})`).join(', ') || 'None';
+
+            const threeWayComparison = formatThreeWayComparison({
+                preConsentCount: detectedTrackers.length,
+                postRejectCount: rejectCheck.postRejectTrackers.length,
+                rejectConsentStatus: rejectCheck.consentRespectStatus,
+                postAcceptCount: acceptCheck.postAcceptTrackers.length,
+                acceptConsentStatus: acceptCheck.acceptConsentStatus,
+            });
+
+            // Flat, Excel-safe Dataset record (zero nested arrays that cause /0, /1 column sprawl!).
+            const flatDatasetRecord = {
                 scannedUrl: finalUrl,
-                timestamp: new Date().toISOString(),
                 complianceRiskLevel,
                 complianceScore,
+                threeWayComparison,
                 hasConsentBanner: bannerInfo.hasConsentBanner,
-                detectedCmp: bannerInfo.detectedCmp,
+                detectedCmp: bannerInfo.detectedCmp || 'None',
                 hasFirstLayerRejectButton: bannerInfo.hasFirstLayerRejectButton,
                 consentRespectStatus: rejectCheck.consentRespectStatus,
-                postRejectTrackersCount: rejectCheck.postRejectTrackers.length,
-                postRejectThirdPartyCookiesCount: rejectCheck.postRejectThirdPartyCookiesCount,
+                acceptConsentStatus: acceptCheck.acceptConsentStatus,
+                hasConsentWithdrawalControl,
                 hasPrivacyPolicyLink,
                 consentModeV2,
                 totalCookies: cookieStats.totalCookies,
@@ -663,16 +853,33 @@ try {
                 thirdPartyCookiesCount: cookieStats.thirdPartyCookiesCount,
                 excessiveLifetimeCookiesCount: cookieStats.excessiveLifetimeCookiesCount,
                 storageTrackingKeysCount: detectedStorageKeys.length,
-                detectedStorageKeys,
-                detectedTrackers,
-                detectedTrackersSummary: detectedTrackers.map((t) => `${t.name} (${t.requestCount})`).join(', ') || 'None',
-                findingsSummary: findings.join(' | '),
-                findings,
-                cookies: cookieStats.cookies,
+                preConsentTrackersCount: detectedTrackers.length,
+                postRejectTrackersCount: rejectCheck.postRejectTrackers.length,
+                postRejectThirdPartyCookiesCount: rejectCheck.postRejectThirdPartyCookiesCount,
+                postAcceptTrackersCount: acceptCheck.postAcceptTrackers.length,
+                postAcceptThirdPartyCookiesCount: acceptCheck.postAcceptThirdPartyCookiesCount,
+                detectedTrackersSummary,
+                postRejectTrackersSummary,
+                postAcceptTrackersSummary,
+                findingsSummary: findings.map((f, idx) => `${idx + 1}. ${f}`).join(' | '),
+                screenshotFile: screenshotKey || 'None',
+                timestamp: new Date().toISOString(),
             };
 
-            allAuditResults.push(auditResult);
-            await Actor.pushData(auditResult);
+            const detailedRecord = {
+                ...flatDatasetRecord,
+                detectedCmp: bannerInfo.detectedCmp,
+                detectedTrackers,
+                postRejectTrackers: rejectCheck.postRejectTrackers,
+                postAcceptTrackers: acceptCheck.postAcceptTrackers,
+                detectedStorageKeys,
+                findings,
+                cookies: cookieStats.cookies,
+                screenshotBase64,
+            };
+
+            detailedAuditResults.push(detailedRecord);
+            await Actor.pushData(flatDatasetRecord);
             log.info(`Audit complete for ${finalUrl} — Score: ${complianceScore}/100 (${complianceRiskLevel} Risk)`);
         },
         failedRequestHandler({ request, error }) {
@@ -684,18 +891,26 @@ try {
 
     await crawler.run(initialRequests);
 
-    const htmlReport = generateHtmlReport(allAuditResults);
+    const htmlReport = generateHtmlReport(detailedAuditResults);
     await Actor.setValue('REPORT.html', htmlReport, { contentType: 'text/html; charset=utf-8' });
-    await Actor.setValue('SUMMARY.json', {
-        generatedAt: new Date().toISOString(),
-        pagesAudited: allAuditResults.length,
-        failedRequests: failedCount,
-        highRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'High').length,
-        mediumRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'Medium').length,
-        lowRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'Low').length,
+
+    const excelBuffer = await generateExcelWorkbook(detailedAuditResults);
+    await Actor.setValue('AUDIT_REPORT.xlsx', excelBuffer, {
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
 
-    if (allAuditResults.length === 0 && failedCount > 0) {
+    const jsonDetails = detailedAuditResults.map(({ screenshotBase64: _omit, ...rest }) => rest);
+    await Actor.setValue('DETAILS.json', jsonDetails);
+    await Actor.setValue('SUMMARY.json', {
+        generatedAt: new Date().toISOString(),
+        pagesAudited: detailedAuditResults.length,
+        failedRequests: failedCount,
+        highRiskPages: detailedAuditResults.filter((r) => r.complianceRiskLevel === 'High').length,
+        mediumRiskPages: detailedAuditResults.filter((r) => r.complianceRiskLevel === 'Medium').length,
+        lowRiskPages: detailedAuditResults.filter((r) => r.complianceRiskLevel === 'Low').length,
+    });
+
+    if (detailedAuditResults.length === 0 && failedCount > 0) {
         await Actor.fail('All target URLs failed to load during the privacy audit.');
     } else {
         await Actor.exit();

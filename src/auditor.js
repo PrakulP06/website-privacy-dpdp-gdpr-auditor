@@ -157,9 +157,6 @@ export const TRACKER_SIGNATURES = [
     },
 ];
 
-/**
- * Common tracking key prefixes/patterns in localStorage and sessionStorage.
- */
 const STORAGE_TRACKER_PATTERNS = [
     { pattern: /^_ga($|_)/i, vendor: 'Google Analytics' },
     { pattern: /^_gid$/i, vendor: 'Google Analytics' },
@@ -175,10 +172,6 @@ const STORAGE_TRACKER_PATTERNS = [
     { pattern: /^__hstc$|^hubspotutk$/i, vendor: 'HubSpot' },
 ];
 
-/**
- * Common two-label public suffixes for accurate registrable domain extraction
- * without requiring an external PSL database dependency.
- */
 const MULTI_PART_PUBLIC_SUFFIXES = new Set([
     'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
     'co.in', 'net.in', 'org.in', 'firm.in', 'gen.in', 'ind.in', 'ac.in', 'gov.in',
@@ -343,6 +336,30 @@ export function serializeTrackers(trackerHits) {
 }
 
 /**
+ * Build a concise 3-way comparison summary across Pre-Consent, After-Reject, and After-Accept states.
+ * @param {object} params
+ */
+export function formatThreeWayComparison({
+    preConsentCount,
+    postRejectCount,
+    rejectConsentStatus,
+    postAcceptCount,
+    acceptConsentStatus,
+}) {
+    const rejectPart =
+        rejectConsentStatus === 'No Banner' || rejectConsentStatus === 'Not Tested'
+            ? `Reject: ${rejectConsentStatus}`
+            : `Reject: ${postRejectCount} (${rejectConsentStatus})`;
+
+    const acceptPart =
+        acceptConsentStatus === 'No Banner' || acceptConsentStatus === 'Not Tested'
+            ? `Accept: ${acceptConsentStatus}`
+            : `Accept: ${postAcceptCount} (${acceptConsentStatus})`;
+
+    return `Pre-Consent: ${preConsentCount} | ${rejectPart} | ${acceptPart}`;
+}
+
+/**
  * Evaluate compliance risk level, 0-100 health score, and actionable DPDP/GDPR findings.
  * @param {object} audit
  * @returns {{ complianceRiskLevel: 'Low' | 'Medium' | 'High', complianceScore: number, findings: string[] }}
@@ -354,6 +371,8 @@ export function evaluateCompliance({
     consentRespectStatus = 'Not Tested',
     postRejectTrackers = [],
     postRejectThirdPartyCookiesCount = 0,
+    acceptConsentStatus = 'Not Tested',
+    hasConsentWithdrawalControl = null,
     hasPrivacyPolicyLink,
     totalCookies,
     thirdPartyCookiesCount,
@@ -390,6 +409,20 @@ export function evaluateCompliance({
             `Dark pattern risk: The visible consent banner (${detectedCmp || 'CMP'}) presents an accept option without an equally accessible first-layer "Reject All" / "Decline" button, which regulators under GDPR/EDPB flag as coercive design.`
         );
         penalty += 15;
+    }
+
+    if (hasConsentBanner && hasConsentWithdrawalControl === false) {
+        findings.push(
+            'Missing DPDP consent withdrawal control: After dismissing the consent banner, no persistent "Manage Cookies / Withdraw Consent" button or link was found. India DPDP Act Sec. 6(4) requires withdrawing consent to be as easy as giving it.'
+        );
+        penalty += 12;
+    }
+
+    if (hasConsentBanner && acceptConsentStatus === 'No Accept Button') {
+        findings.push(
+            `Consent banner usability issue: A banner (${detectedCmp || 'CMP'}) appeared, but no visible "Accept" control could be verified.`
+        );
+        penalty += 5;
     }
 
     if (thirdPartyCookiesCount > 0) {

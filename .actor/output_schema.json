@@ -5,17 +5,27 @@
     "properties": {
         "overview": {
             "type": "string",
-            "title": "Privacy Audit Overview",
+            "title": "Privacy Audit Overview (Clean Table)",
             "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+        },
+        "excelReport": {
+            "type": "string",
+            "title": "Styled Multi-Tab Excel Workbook (AUDIT_REPORT.xlsx)",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/AUDIT_REPORT.xlsx"
         },
         "report": {
             "type": "string",
-            "title": "Executive HTML Report (Print / PDF Ready)",
+            "title": "Executive HTML Report with Screenshots (REPORT.html)",
             "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT.html"
+        },
+        "detailsJson": {
+            "type": "string",
+            "title": "Full Nested Audit Details (DETAILS.json)",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/DETAILS.json"
         },
         "summary": {
             "type": "string",
-            "title": "Run Summary JSON",
+            "title": "Run Summary JSON (SUMMARY.json)",
             "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/SUMMARY.json"
         }
     }

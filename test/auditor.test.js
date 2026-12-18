@@ -5,10 +5,12 @@ import {
     classifyRequestForTrackers,
     detectStorageTrackers,
     evaluateCompliance,
+    formatThreeWayComparison,
     getRegistrableDomain,
     isThirdPartyCookie,
     serializeTrackers,
 } from '../src/auditor.js';
+import { generateExcelWorkbook } from '../src/excelReport.js';
 import { generateHtmlReport } from '../src/report.js';
 
 describe('getRegistrableDomain', () => {
@@ -112,7 +114,18 @@ describe('classifyRequestForTrackers', () => {
     });
 });
 
-describe('evaluateCompliance', () => {
+describe('formatThreeWayComparison & evaluateCompliance', () => {
+    it('formats 3-way comparison summary clearly', () => {
+        const text = formatThreeWayComparison({
+            preConsentCount: 2,
+            postRejectCount: 1,
+            rejectConsentStatus: 'Violated',
+            postAcceptCount: 3,
+            acceptConsentStatus: 'Activated',
+        });
+        assert.equal(text, 'Pre-Consent: 2 | Reject: 1 (Violated) | Accept: 3 (Activated)');
+    });
+
     it('returns Low and score 100 when clean and privacy policy is present', () => {
         const result = evaluateCompliance({
             hasConsentBanner: false,
@@ -127,12 +140,14 @@ describe('evaluateCompliance', () => {
         assert.equal(result.complianceScore, 100);
     });
 
-    it('flags missing first-layer Reject button as dark pattern risk', () => {
+    it('flags missing DPDP consent withdrawal control when banner is present', () => {
         const result = evaluateCompliance({
             hasConsentBanner: true,
-            detectedCmp: 'OneTrust',
-            hasFirstLayerRejectButton: false,
-            consentRespectStatus: 'No Reject Button',
+            detectedCmp: 'CookieYes',
+            hasFirstLayerRejectButton: true,
+            consentRespectStatus: 'Respected',
+            acceptConsentStatus: 'Activated',
+            hasConsentWithdrawalControl: false,
             hasPrivacyPolicyLink: true,
             totalCookies: 0,
             thirdPartyCookiesCount: 0,
@@ -140,8 +155,8 @@ describe('evaluateCompliance', () => {
         });
 
         assert.equal(result.complianceRiskLevel, 'Medium');
-        assert.equal(result.complianceScore, 85);
-        assert.match(result.findings[0], /Dark pattern risk/);
+        assert.equal(result.complianceScore, 88);
+        assert.match(result.findings[0], /DPDP consent withdrawal/);
     });
 
     it('flags Reject-All violations and Consent Mode Default Granted as High risk', () => {
@@ -152,6 +167,8 @@ describe('evaluateCompliance', () => {
             consentRespectStatus: 'Violated',
             postRejectTrackers: [{ name: 'Meta Pixel', requestCount: 1 }],
             postRejectThirdPartyCookiesCount: 1,
+            acceptConsentStatus: 'Activated',
+            hasConsentWithdrawalControl: true,
             hasPrivacyPolicyLink: true,
             consentModeV2: 'Default Granted',
             totalCookies: 3,
@@ -168,33 +185,63 @@ describe('evaluateCompliance', () => {
     });
 });
 
-describe('generateHtmlReport', () => {
-    it('renders executive report and escapes untrusted HTML characters', () => {
-        const html = generateHtmlReport([
-            {
-                scannedUrl: 'https://example.com/?q=<script>alert(1)</script>',
-                timestamp: '2026-12-18T00:00:00.000Z',
-                complianceRiskLevel: 'High',
-                complianceScore: 45,
-                hasConsentBanner: true,
-                detectedCmp: 'OneTrust',
-                hasFirstLayerRejectButton: true,
-                consentRespectStatus: 'Violated',
-                hasPrivacyPolicyLink: true,
-                consentModeV2: 'Default Denied',
-                totalCookies: 2,
-                thirdPartyCookiesCount: 1,
-                storageTrackingKeysCount: 1,
-                detectedTrackers: [
-                    { name: 'Meta Pixel', category: 'Advertising', requestCount: 2, domains: ['connect.facebook.net'] },
-                ],
-                findings: ['Test finding <img src=x>'],
-            },
-        ]);
+describe('generateHtmlReport & generateExcelWorkbook', () => {
+    const sampleResults = [
+        {
+            scannedUrl: 'https://example.com/?q=<script>alert(1)</script>',
+            timestamp: '2026-12-18T00:00:00.000Z',
+            complianceRiskLevel: 'High',
+            complianceScore: 45,
+            threeWayComparison: 'Pre-Consent: 1 | Reject: 1 (Violated) | Accept: 2 (Activated)',
+            hasConsentBanner: true,
+            detectedCmp: 'OneTrust',
+            hasFirstLayerRejectButton: true,
+            consentRespectStatus: 'Violated',
+            acceptConsentStatus: 'Activated',
+            hasConsentWithdrawalControl: false,
+            hasPrivacyPolicyLink: true,
+            consentModeV2: 'Default Denied',
+            totalCookies: 2,
+            thirdPartyCookiesCount: 1,
+            storageTrackingKeysCount: 1,
+            detectedTrackersSummary: 'Meta Pixel (2)',
+            postRejectTrackersSummary: 'Meta Pixel (1)',
+            postAcceptTrackersSummary: 'Meta Pixel (2), Google Analytics / GTM (1)',
+            detectedTrackers: [
+                { name: 'Meta Pixel', category: 'Advertising', requestCount: 2, domains: ['connect.facebook.net'] },
+            ],
+            postRejectTrackers: [
+                { name: 'Meta Pixel', category: 'Advertising', requestCount: 1, domains: ['connect.facebook.net'] },
+            ],
+            postAcceptTrackers: [
+                { name: 'Meta Pixel', category: 'Advertising', requestCount: 2, domains: ['connect.facebook.net'] },
+            ],
+            postRejectTrackersCount: 1,
+            postRejectThirdPartyCookiesCount: 0,
+            postAcceptTrackersCount: 1,
+            postAcceptThirdPartyCookiesCount: 1,
+            cookies: [
+                { name: '_fbp', domain: '.example.com', isThirdParty: false, expiresDays: 90, excessiveLifetime: false, secure: true, httpOnly: false, sameSite: 'Lax' },
+            ],
+            findings: ['Test finding <img src=x>'],
+            screenshotBase64: 'AAAA',
+        },
+    ];
 
-        assert.match(html, /Website Privacy, Cookie &amp; DPDP\/GDPR Audit Report/);
+    it('renders executive HTML report with 3-way comparison, embedded screenshot, and XSS escaping', () => {
+        const html = generateHtmlReport(sampleResults);
+
+        assert.match(html, /3-Way Consent Enforcement Comparison/);
         assert.ok(!html.includes('<script>alert(1)</script>'));
         assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
-        assert.ok(html.includes('Meta Pixel'));
+        assert.ok(html.includes('data:image/jpeg;base64,AAAA'));
+    });
+
+    it('builds a valid multi-tab XLSX Excel workbook buffer', async () => {
+        const buffer = await generateExcelWorkbook(sampleResults);
+        assert.ok(Buffer.isBuffer(buffer));
+        assert.ok(buffer.length > 1000);
+        // XLSX files are ZIP archives starting with "PK"
+        assert.equal(buffer.subarray(0, 2).toString('utf8'), 'PK');
     });
 });

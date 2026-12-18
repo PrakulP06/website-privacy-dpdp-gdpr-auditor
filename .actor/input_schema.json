@@ -1,5 +1,5 @@
 {
-    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor v0.2",
+    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor v0.3",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
@@ -28,9 +28,16 @@
             "editor": "number"
         },
         "testRejectConsent": {
-            "title": "Test 'Reject All' Consent Enforcement",
+            "title": "Run 3-Way Consent Test (Pre-Consent vs. Reject All vs. Accept All)",
             "type": "boolean",
-            "description": "When a cookie consent banner is detected, click its Reject/Decline button, reload the page, and verify whether trackers and third-party cookies actually stop.",
+            "description": "When a cookie consent banner is detected, test Reject All, Accept All, and India DPDP persistent consent-withdrawal controls.",
+            "default": true,
+            "editor": "checkbox"
+        },
+        "captureScreenshots": {
+            "title": "Capture Visual Proof Screenshots",
+            "type": "boolean",
+            "description": "Save cold-load viewport screenshots and embed them inside the Executive HTML Report (REPORT.html).",
             "default": true,
             "editor": "checkbox"
         },
