@@ -7,6 +7,16 @@
             "type": "string",
             "title": "Privacy Audit Overview",
             "template": "{{links.apiDefaultDatasetUrl}}/items?view=overview"
+        },
+        "report": {
+            "type": "string",
+            "title": "Executive HTML Report (Print / PDF Ready)",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT.html"
+        },
+        "summary": {
+            "type": "string",
+            "title": "Run Summary JSON",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/SUMMARY.json"
         }
     }
 }

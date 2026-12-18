@@ -1,18 +1,34 @@
 import { Actor, log } from 'apify';
 import { PlaywrightCrawler } from 'crawlee';
 import {
+    analyzeCookies,
     classifyRequestForTrackers,
+    detectStorageTrackers,
     evaluateCompliance,
-    isThirdPartyCookie,
+    getRegistrableDomain,
+    serializeTrackers,
 } from './auditor.js';
+import { generateHtmlReport } from './report.js';
+
+const KNOWN_REJECT_SELECTORS = [
+    '#onetrust-reject-all-handler',
+    '.onetrust-close-btn-handler.banner-close-button',
+    '#CybotCookiebotDialogBodyButtonDecline',
+    '[data-cky-tag="reject-button"]',
+    '.cky-btn-reject',
+    '#didomi-notice-disagree-button',
+    '.qc-cmp2-summary-buttons button[mode="secondary"]',
+];
+
+const HIGH_VALUE_PATH_PATTERN = /\/(privacy|cookie|cookies|pricing|plans|checkout|cart|signup|register|login|contact|about|terms)/i;
 
 /**
- * Inspect the live DOM and frames for known CMPs or generic visible cookie consent banners before any user click.
+ * Inspect the live DOM, open Shadow DOMs, and child frames for CMPs, generic cookie banners,
+ * and whether a first-layer Reject / Decline choice is present alongside Accept.
  * @param {import('playwright').Page} page
- * @returns {Promise<{ hasConsentBanner: boolean, detectedCmp: string | null }>}
  */
-async function detectConsentBanner(page) {
-    const checkDocument = async (frameOrPage) => frameOrPage.evaluate(() => {
+async function inspectConsentBanner(page) {
+    const evaluateFrame = async (frameOrPage) => frameOrPage.evaluate(() => {
         const isElementVisible = (el) => {
             if (!el) return false;
             const style = window.getComputedStyle(el);
@@ -27,6 +43,35 @@ async function detectConsentBanner(page) {
             return rect.width > 0 && rect.height > 0;
         };
 
+        const acceptPattern = /\b(accept all|accept|agree|allow all|allow|got it|i agree|consent)\b/i;
+        const rejectPattern = /\b(reject all|reject|decline all|decline|deny all|deny|refuse all|refuse|necessary only|essential only|only necessary|only essential|disagree|opt out|continue without accepting)\b/i;
+        const managePattern = /\b(manage|preferences|settings|customize|customise|options|details)\b/i;
+
+        const analyzeBannerControls = (root) => {
+            const controls = Array.from(root.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]'));
+            let hasAcceptButton = false;
+            let hasRejectButton = false;
+            let hasManageButton = false;
+
+            for (const ctrl of controls) {
+                if (!isElementVisible(ctrl)) continue;
+                const label = (
+                    ctrl.innerText ||
+                    ctrl.textContent ||
+                    ctrl.getAttribute('aria-label') ||
+                    ctrl.getAttribute('value') ||
+                    ''
+                ).replace(/\s+/g, ' ').trim();
+                if (!label) continue;
+
+                if (rejectPattern.test(label)) hasRejectButton = true;
+                else if (acceptPattern.test(label)) hasAcceptButton = true;
+                else if (managePattern.test(label)) hasManageButton = true;
+            }
+
+            return { hasAcceptButton, hasRejectButton, hasManageButton };
+        };
+
         const knownCmpSelectors = [
             { name: 'OneTrust', selectors: ['#onetrust-banner-sdk', '#onetrust-consent-sdk', '.onetrust-pc-dark-filter'] },
             { name: 'Cookiebot', selectors: ['#CybotCookiebotDialog', '#CookiebotWidget', '[id^="CybotCookiebotDialogBody"]'] },
@@ -39,27 +84,40 @@ async function detectConsentBanner(page) {
             for (const selector of cmp.selectors) {
                 const el = document.querySelector(selector);
                 if (el && isElementVisible(el)) {
-                    return { hasConsentBanner: true, detectedCmp: cmp.name };
+                    const controls = analyzeBannerControls(el);
+                    return {
+                        hasConsentBanner: true,
+                        detectedCmp: cmp.name,
+                        hasFirstLayerRejectButton: controls.hasRejectButton,
+                        hasAcceptButton: controls.hasAcceptButton,
+                        hasManageButton: controls.hasManageButton,
+                    };
                 }
             }
         }
 
-        // Check open shadow roots of known CMP hosts (e.g., Usercentrics / modern web-component CMPs).
-        const shadowHosts = document.querySelectorAll('*');
-        for (const host of shadowHosts) {
+        // Check open Shadow DOM roots (e.g. Usercentrics / modern web-component CMPs).
+        const allNodes = document.querySelectorAll('*');
+        for (const host of allNodes) {
             if (!host.shadowRoot) continue;
             const shadowText = (host.shadowRoot.textContent || '').trim();
             if (
                 shadowText &&
-                shadowText.length <= 3000 &&
+                shadowText.length <= 3500 &&
                 /\bcookie(s)?\b/i.test(shadowText) &&
                 /\b(accept|agree|consent|allow|reject|decline|manage preferences|cookie settings)\b/i.test(shadowText)
             ) {
-                return { hasConsentBanner: true, detectedCmp: 'Shadow DOM Cookie Banner' };
+                const controls = analyzeBannerControls(host.shadowRoot);
+                return {
+                    hasConsentBanner: true,
+                    detectedCmp: 'Shadow DOM Cookie Banner',
+                    hasFirstLayerRejectButton: controls.hasRejectButton,
+                    hasAcceptButton: controls.hasAcceptButton,
+                    hasManageButton: controls.hasManageButton,
+                };
             }
         }
 
-        // Generic heuristic: look for visible banner/dialog containers mentioning cookie + consent/accept action.
         const candidateSelectors = [
             '[role="dialog"]',
             '[role="alertdialog"]',
@@ -91,33 +149,157 @@ async function detectConsentBanner(page) {
                 if (!text || text.length > 2500) continue;
 
                 if (/\bcookie(s)?\b/i.test(text) && actionPattern.test(text)) {
-                    return { hasConsentBanner: true, detectedCmp: 'Generic Cookie Banner' };
+                    const controls = analyzeBannerControls(el);
+                    return {
+                        hasConsentBanner: true,
+                        detectedCmp: 'Generic Cookie Banner',
+                        hasFirstLayerRejectButton: controls.hasRejectButton,
+                        hasAcceptButton: controls.hasAcceptButton,
+                        hasManageButton: controls.hasManageButton,
+                    };
                 }
             }
         }
 
-        return { hasConsentBanner: false, detectedCmp: null };
+        return {
+            hasConsentBanner: false,
+            detectedCmp: null,
+            hasFirstLayerRejectButton: null,
+            hasAcceptButton: false,
+            hasManageButton: false,
+        };
     });
 
-    const mainResult = await checkDocument(page);
+    const mainResult = await evaluateFrame(page);
     if (mainResult.hasConsentBanner) {
         return mainResult;
     }
 
-    // Check same/cross-origin child iframes (some CMPs render banners inside dedicated iframes).
     for (const frame of page.frames()) {
         if (frame === page.mainFrame()) continue;
         try {
-            const frameResult = await checkDocument(frame);
+            const frameResult = await evaluateFrame(frame);
             if (frameResult.hasConsentBanner) {
                 return frameResult;
             }
         } catch {
-            // Detached or restricted frame; skip safely.
+            // Skip detached or restricted child frames.
         }
     }
 
-    return { hasConsentBanner: false, detectedCmp: null };
+    return mainResult;
+}
+
+/**
+ * Click a visible "Reject All / Decline" consent control if available across main page or frames.
+ * @param {import('playwright').Page} page
+ * @returns {Promise<boolean>}
+ */
+async function clickRejectConsentButton(page) {
+    const frames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())];
+
+    for (const frame of frames) {
+        for (const selector of KNOWN_REJECT_SELECTORS) {
+            try {
+                const locator = frame.locator(selector).first();
+                if (await locator.isVisible({ timeout: 400 })) {
+                    await locator.click({ timeout: 2500 });
+                    return true;
+                }
+            } catch {
+                // Selector not present/clickable in this frame; try next.
+            }
+        }
+    }
+
+    const rejectTextRegex = /^\s*(reject all|decline all|deny all|refuse all|reject|decline|only necessary|essential only|accept only essential|use necessary cookies only|continue without accepting)\s*$/i;
+    for (const frame of frames) {
+        try {
+            const buttonLocator = frame.locator('button, a[role="button"], [role="button"], input[type="button"]').filter({ hasText: rejectTextRegex }).first();
+            if (await buttonLocator.isVisible({ timeout: 400 })) {
+                await buttonLocator.click({ timeout: 2500 });
+                return true;
+            }
+        } catch {
+            // Continue searching frames.
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Verify whether trackers or third-party cookies continue firing after clicking Reject All.
+ * Preserves first-party CMP preference cookies while clearing pre-existing third-party cookies before reload.
+ * @param {object} params
+ * @param {import('playwright').Page} params.page
+ * @param {number} params.waitSeconds
+ * @param {string[]} params.firstPartyHosts
+ * @returns {Promise<{ consentRespectStatus: string, postRejectTrackers: Array<any>, postRejectThirdPartyCookiesCount: number }>}
+ */
+async function verifyRejectConsentBehavior({ page, waitSeconds, firstPartyHosts }) {
+    const clicked = await clickRejectConsentButton(page);
+    if (!clicked) {
+        return {
+            consentRespectStatus: 'No Reject Button',
+            postRejectTrackers: [],
+            postRejectThirdPartyCookiesCount: 0,
+        };
+    }
+
+    await page.waitForTimeout(1000);
+
+    // Preserve first-party cookies (which store CMP rejection state) and drop pre-existing third-party cookies.
+    const existingCookies = await page.context().cookies();
+    const { cookies: classified } = analyzeCookies(existingCookies, firstPartyHosts);
+    const firstPartyKeepList = existingCookies
+        .filter((_, idx) => !classified[idx]?.isThirdParty)
+        .map((c) => ({
+            name: c.name,
+            value: c.value,
+            domain: c.domain,
+            path: c.path || '/',
+            expires: c.expires,
+            httpOnly: c.httpOnly,
+            secure: c.secure,
+            sameSite: c.sameSite,
+        }));
+
+    await page.context().clearCookies();
+    if (firstPartyKeepList.length > 0) {
+        try {
+            await page.context().addCookies(firstPartyKeepList);
+        } catch {
+            // If Chromium rejects any cookie attribute, proceed cleanly with reload.
+        }
+    }
+
+    const postRejectHits = new Map();
+    const listener = (req) => classifyRequestForTrackers(req.url(), postRejectHits);
+    page.on('request', listener);
+
+    try {
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+        if (waitSeconds > 0) {
+            await page.waitForTimeout(waitSeconds * 1000);
+        }
+    } catch {
+        // If reload fails on a strict site, inspect whatever requests/cookies occurred.
+    } finally {
+        page.off('request', listener);
+    }
+
+    const postCookies = await page.context().cookies();
+    const postCookieStats = analyzeCookies(postCookies, firstPartyHosts);
+    const postRejectTrackers = serializeTrackers(postRejectHits);
+
+    const violated = postRejectTrackers.length > 0 || postCookieStats.thirdPartyCookiesCount > 0;
+
+    return {
+        consentRespectStatus: violated ? 'Violated' : 'Respected',
+        postRejectTrackers,
+        postRejectThirdPartyCookiesCount: postCookieStats.thirdPartyCookiesCount,
+    };
 }
 
 /**
@@ -150,27 +332,165 @@ async function detectPrivacyPolicyLink(page) {
 }
 
 /**
- * Resolve and validate Actor input, supporting local CLI/env fallback if no INPUT.json is present.
- * @returns {Promise<{ targetUrl: string, waitSeconds: number }>}
+ * Inspect dataLayer and inline scripts for Google Consent Mode v2 default configuration.
+ * @param {import('playwright').Page} page
+ * @returns {Promise<'Default Denied' | 'Default Granted' | 'Not Detected'>}
+ */
+async function detectConsentModeV2(page) {
+    return page.evaluate(() => {
+        const dl = Array.isArray(window.dataLayer) ? window.dataLayer : [];
+        for (const entry of dl) {
+            const serialized = JSON.stringify(entry || {});
+            if (/consent/i.test(serialized) && /default/i.test(serialized) && /(ad_storage|analytics_storage)/i.test(serialized)) {
+                if (/granted/i.test(serialized) && !/denied/i.test(serialized)) {
+                    return 'Default Granted';
+                }
+                if (/denied/i.test(serialized)) {
+                    return 'Default Denied';
+                }
+            }
+        }
+
+        const scriptsText = Array.from(document.querySelectorAll('script:not([src])'))
+            .map((s) => s.textContent || '')
+            .join('\n');
+
+        const defaultConsentMatch = scriptsText.match(/gtag\s*\(\s*['"]consent['"]\s*,\s*['"]default['"]\s*,\s*\{([\s\S]*?)\}\s*\)/i);
+        if (defaultConsentMatch) {
+            const block = defaultConsentMatch[1];
+            if (/(ad_storage|analytics_storage)\s*:\s*['"]granted['"]/i.test(block)) {
+                return 'Default Granted';
+            }
+            if (/(ad_storage|analytics_storage)\s*:\s*['"]denied['"]/i.test(block)) {
+                return 'Default Denied';
+            }
+        }
+
+        return 'Not Detected';
+    });
+}
+
+/**
+ * Extract same-site internal URLs for optional multi-page crawling, prioritizing compliance & funnel routes.
+ * @param {import('playwright').Page} page
+ * @param {string} currentUrl
+ * @param {string} siteRoot
+ * @param {number} limit
+ * @returns {Promise<string[]>}
+ */
+async function collectSameSiteLinks(page, currentUrl, siteRoot, limit) {
+    if (limit <= 0) return [];
+
+    const rawHrefs = await page.evaluate(() => {
+        return Array.from(document.querySelectorAll('a[href]'))
+            .map((a) => a.getAttribute('href') || '')
+            .filter(Boolean);
+    });
+
+    const uniqueUrls = new Set();
+    for (const href of rawHrefs) {
+        if (href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('javascript:')) {
+            continue;
+        }
+        try {
+            const resolved = new URL(href, currentUrl);
+            if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+            if (/\.(pdf|png|jpg|jpeg|gif|svg|webp|zip|xml|css|js)$/i.test(resolved.pathname)) continue;
+            if (getRegistrableDomain(resolved.hostname) !== siteRoot) continue;
+            resolved.hash = '';
+            uniqueUrls.add(resolved.toString());
+        } catch {
+            // Skip malformed links.
+        }
+    }
+
+    const candidates = Array.from(uniqueUrls).filter((u) => u !== currentUrl);
+    candidates.sort((a, b) => {
+        const aScore = HIGH_VALUE_PATH_PATTERN.test(a) ? 0 : 1;
+        const bScore = HIGH_VALUE_PATH_PATTERN.test(b) ? 0 : 1;
+        return aScore - bScore;
+    });
+
+    return candidates.slice(0, limit);
+}
+
+/**
+ * Read localStorage and sessionStorage keys safely from the active page.
+ * @param {import('playwright').Page} page
+ * @returns {Promise<string[]>}
+ */
+async function readBrowserStorageKeys(page) {
+    try {
+        return await page.evaluate(() => {
+            const keys = new Set();
+            try {
+                for (let i = 0; i < window.localStorage.length; i += 1) {
+                    const k = window.localStorage.key(i);
+                    if (k) keys.add(k);
+                }
+            } catch {
+                // Storage access restricted.
+            }
+            try {
+                for (let i = 0; i < window.sessionStorage.length; i += 1) {
+                    const k = window.sessionStorage.key(i);
+                    if (k) keys.add(k);
+                }
+            } catch {
+                // Storage access restricted.
+            }
+            return Array.from(keys);
+        });
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Normalize and validate Actor input (supporting both single `targetUrl` and batch `startUrls`).
  */
 async function resolveInput() {
     const rawInput = (await Actor.getInput()) || {};
     const cliUrlArg = process.argv.find((arg) => arg.startsWith('--url='))?.slice('--url='.length);
-    const targetUrlRaw = rawInput.targetUrl || process.env.TARGET_URL || cliUrlArg;
 
-    if (!targetUrlRaw || typeof targetUrlRaw !== 'string') {
-        throw new Error('Missing required input "targetUrl". Provide a valid http:// or https:// URL.');
+    const candidateUrls = [];
+    if (Array.isArray(rawInput.startUrls)) {
+        for (const entry of rawInput.startUrls) {
+            if (typeof entry === 'string' && entry.trim()) {
+                candidateUrls.push(entry.trim());
+            } else if (entry && typeof entry.url === 'string' && entry.url.trim()) {
+                candidateUrls.push(entry.url.trim());
+            }
+        }
     }
 
-    let parsedUrl;
-    try {
-        parsedUrl = new URL(targetUrlRaw.trim());
-    } catch {
-        throw new Error(`Invalid "targetUrl": "${targetUrlRaw}". Expected a full URL such as "https://example.com".`);
+    const singleUrl = rawInput.targetUrl || process.env.TARGET_URL || cliUrlArg;
+    if (typeof singleUrl === 'string' && singleUrl.trim()) {
+        candidateUrls.unshift(singleUrl.trim());
     }
 
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-        throw new Error(`Unsupported protocol "${parsedUrl.protocol}" in "targetUrl". Only HTTP and HTTPS are supported.`);
+    if (candidateUrls.length === 0) {
+        throw new Error('Provide at least one URL via "targetUrl" or "startUrls".');
+    }
+
+    const normalizedUrls = [];
+    const seenUrls = new Set();
+
+    for (const rawUrl of candidateUrls) {
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(rawUrl);
+        } catch {
+            throw new Error(`Invalid URL "${rawUrl}". Expected a full http:// or https:// URL.`);
+        }
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            throw new Error(`Unsupported protocol "${parsedUrl.protocol}" in "${rawUrl}". Only HTTP and HTTPS are supported.`);
+        }
+        const normalized = parsedUrl.toString();
+        if (!seenUrls.has(normalized)) {
+            seenUrls.add(normalized);
+            normalizedUrls.push(normalized);
+        }
     }
 
     const parsedWait = Number.isInteger(rawInput.waitSeconds)
@@ -178,28 +498,64 @@ async function resolveInput() {
         : Number.parseInt(String(rawInput.waitSeconds ?? 3), 10);
     const waitSeconds = Number.isFinite(parsedWait) ? Math.min(Math.max(parsedWait, 0), 60) : 3;
 
+    const parsedMaxPages = Number.isInteger(rawInput.maxPagesPerSite)
+        ? rawInput.maxPagesPerSite
+        : Number.parseInt(String(rawInput.maxPagesPerSite ?? 1), 10);
+    const maxPagesPerSite = Number.isFinite(parsedMaxPages) ? Math.min(Math.max(parsedMaxPages, 1), 50) : 1;
+
+    const testRejectConsent = rawInput.testRejectConsent !== false;
+    const proxyConfiguration = rawInput.proxyConfiguration
+        ? await Actor.createProxyConfiguration(rawInput.proxyConfiguration)
+        : undefined;
+
     return {
-        targetUrl: parsedUrl.toString(),
+        seedUrls: normalizedUrls,
         waitSeconds,
+        maxPagesPerSite,
+        testRejectConsent,
+        proxyConfiguration,
     };
 }
 
 await Actor.init();
 
 try {
-    const { targetUrl, waitSeconds } = await resolveInput();
-    const targetHostname = new URL(targetUrl).hostname.toLowerCase();
+    const {
+        seedUrls,
+        waitSeconds,
+        maxPagesPerSite,
+        testRejectConsent,
+        proxyConfiguration,
+    } = await resolveInput();
 
     /** @type {Map<string, Map<string, { name: string, category: string, requestCount: number, domains: Set<string> }>>} */
     const requestTrackersByKey = new Map();
-    let crawlError = null;
+    /** @type {Map<string, number>} */
+    const enqueuedCountBySite = new Map();
+    /** @type {Array<Record<string, any>>} */
+    const allAuditResults = [];
+    let failedCount = 0;
+
+    const initialRequests = seedUrls.map((url) => {
+        const siteRoot = getRegistrableDomain(new URL(url).hostname);
+        enqueuedCountBySite.set(siteRoot, (enqueuedCountBySite.get(siteRoot) ?? 0) + 1);
+        return {
+            url,
+            userData: { siteRoot, isSeed: true },
+        };
+    });
+
+    const maxTotalRequests = seedUrls.length * maxPagesPerSite;
 
     const crawler = new PlaywrightCrawler({
-        maxRequestsPerCrawl: 1,
+        proxyConfiguration,
+        maxRequestsPerCrawl: maxTotalRequests,
+        maxConcurrency: 3,
         maxRequestRetries: 1,
         navigationTimeoutSecs: 45,
-        requestHandlerTimeoutSecs: Math.max(60, waitSeconds + 45),
+        requestHandlerTimeoutSecs: Math.max(90, waitSeconds * 2 + 60),
         launchContext: {
+            useIncognitoPages: true,
             launchOptions: {
                 headless: true,
             },
@@ -224,63 +580,123 @@ try {
             }
 
             const finalUrl = page.url() || request.url;
+            const initialHostname = new URL(request.url).hostname.toLowerCase();
             const finalHostname = new URL(finalUrl).hostname.toLowerCase();
-            const firstPartyHosts = Array.from(new Set([targetHostname, finalHostname]));
+            const firstPartyHosts = Array.from(new Set([initialHostname, finalHostname]));
 
-            const cookies = await page.context().cookies();
-            const totalCookies = cookies.length;
-            const thirdPartyCookiesCount = cookies.filter((cookie) =>
-                isThirdPartyCookie(cookie.domain, firstPartyHosts)
-            ).length;
+            const rawCookies = await page.context().cookies();
+            const cookieStats = analyzeCookies(rawCookies, firstPartyHosts);
+            const storageKeys = await readBrowserStorageKeys(page);
+            const detectedStorageKeys = detectStorageTrackers(storageKeys);
 
-            const { hasConsentBanner, detectedCmp } = await detectConsentBanner(page);
+            const bannerInfo = await inspectConsentBanner(page);
             const hasPrivacyPolicyLink = await detectPrivacyPolicyLink(page);
+            const consentModeV2 = await detectConsentModeV2(page);
 
             const trackerHits = requestTrackersByKey.get(request.uniqueKey) ?? new Map();
             requestTrackersByKey.delete(request.uniqueKey);
+            const detectedTrackers = serializeTrackers(trackerHits);
 
-            const detectedTrackers = Array.from(trackerHits.values()).map((hit) => ({
-                name: hit.name,
-                category: hit.category,
-                requestCount: hit.requestCount,
-                domains: Array.from(hit.domains),
-            }));
+            // Queue additional same-site pages BEFORE clicking Reject All mutates page state.
+            const siteRoot = request.userData.siteRoot || getRegistrableDomain(finalHostname);
+            const alreadyEnqueued = enqueuedCountBySite.get(siteRoot) ?? 1;
+            const remainingBudget = maxPagesPerSite - alreadyEnqueued;
 
-            const { complianceRiskLevel, findings } = evaluateCompliance({
-                hasConsentBanner,
-                detectedCmp,
+            if (remainingBudget > 0) {
+                const sameSiteLinks = await collectSameSiteLinks(page, finalUrl, siteRoot, remainingBudget);
+                if (sameSiteLinks.length > 0) {
+                    enqueuedCountBySite.set(siteRoot, alreadyEnqueued + sameSiteLinks.length);
+                    await crawler.addRequests(
+                        sameSiteLinks.map((url) => ({
+                            url,
+                            userData: { siteRoot, isSeed: false },
+                        }))
+                    );
+                }
+            }
+
+            let rejectCheck = {
+                consentRespectStatus: bannerInfo.hasConsentBanner ? 'Not Tested' : 'No Banner',
+                postRejectTrackers: [],
+                postRejectThirdPartyCookiesCount: 0,
+            };
+
+            if (testRejectConsent && bannerInfo.hasConsentBanner) {
+                rejectCheck = await verifyRejectConsentBehavior({
+                    page,
+                    waitSeconds,
+                    firstPartyHosts,
+                });
+            }
+
+            const { complianceRiskLevel, complianceScore, findings } = evaluateCompliance({
+                hasConsentBanner: bannerInfo.hasConsentBanner,
+                detectedCmp: bannerInfo.detectedCmp,
+                hasFirstLayerRejectButton: bannerInfo.hasFirstLayerRejectButton,
+                consentRespectStatus: rejectCheck.consentRespectStatus,
+                postRejectTrackers: rejectCheck.postRejectTrackers,
+                postRejectThirdPartyCookiesCount: rejectCheck.postRejectThirdPartyCookiesCount,
                 hasPrivacyPolicyLink,
-                totalCookies,
-                thirdPartyCookiesCount,
+                totalCookies: cookieStats.totalCookies,
+                thirdPartyCookiesCount: cookieStats.thirdPartyCookiesCount,
+                excessiveLifetimeCookiesCount: cookieStats.excessiveLifetimeCookiesCount,
+                storageTrackingKeysCount: detectedStorageKeys.length,
+                consentModeV2,
                 detectedTrackers,
             });
 
             const auditResult = {
                 scannedUrl: finalUrl,
                 timestamp: new Date().toISOString(),
-                hasConsentBanner,
-                hasPrivacyPolicyLink,
-                totalCookies,
-                thirdPartyCookiesCount,
-                detectedTrackers,
                 complianceRiskLevel,
+                complianceScore,
+                hasConsentBanner: bannerInfo.hasConsentBanner,
+                detectedCmp: bannerInfo.detectedCmp,
+                hasFirstLayerRejectButton: bannerInfo.hasFirstLayerRejectButton,
+                consentRespectStatus: rejectCheck.consentRespectStatus,
+                postRejectTrackersCount: rejectCheck.postRejectTrackers.length,
+                postRejectThirdPartyCookiesCount: rejectCheck.postRejectThirdPartyCookiesCount,
+                hasPrivacyPolicyLink,
+                consentModeV2,
+                totalCookies: cookieStats.totalCookies,
+                firstPartyCookiesCount: cookieStats.firstPartyCookiesCount,
+                thirdPartyCookiesCount: cookieStats.thirdPartyCookiesCount,
+                excessiveLifetimeCookiesCount: cookieStats.excessiveLifetimeCookiesCount,
+                storageTrackingKeysCount: detectedStorageKeys.length,
+                detectedStorageKeys,
+                detectedTrackers,
+                detectedTrackersSummary: detectedTrackers.map((t) => `${t.name} (${t.requestCount})`).join(', ') || 'None',
+                findingsSummary: findings.join(' | '),
                 findings,
+                cookies: cookieStats.cookies,
             };
 
+            allAuditResults.push(auditResult);
             await Actor.pushData(auditResult);
-            log.info(`Audit complete for ${finalUrl} — Risk Level: ${complianceRiskLevel}`);
+            log.info(`Audit complete for ${finalUrl} — Score: ${complianceScore}/100 (${complianceRiskLevel} Risk)`);
         },
         failedRequestHandler({ request, error }) {
             requestTrackersByKey.delete(request.uniqueKey);
-            crawlError = error;
+            failedCount += 1;
             log.error(`Failed to audit ${request.url}: ${error.message}`);
         },
     });
 
-    await crawler.run([targetUrl]);
+    await crawler.run(initialRequests);
 
-    if (crawlError) {
-        await Actor.fail(`Audit failed for ${targetUrl}: ${crawlError.message}`);
+    const htmlReport = generateHtmlReport(allAuditResults);
+    await Actor.setValue('REPORT.html', htmlReport, { contentType: 'text/html; charset=utf-8' });
+    await Actor.setValue('SUMMARY.json', {
+        generatedAt: new Date().toISOString(),
+        pagesAudited: allAuditResults.length,
+        failedRequests: failedCount,
+        highRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'High').length,
+        mediumRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'Medium').length,
+        lowRiskPages: allAuditResults.filter((r) => r.complianceRiskLevel === 'Low').length,
+    });
+
+    if (allAuditResults.length === 0 && failedCount > 0) {
+        await Actor.fail('All target URLs failed to load during the privacy audit.');
     } else {
         await Actor.exit();
     }

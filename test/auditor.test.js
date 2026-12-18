@@ -1,11 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    analyzeCookies,
     classifyRequestForTrackers,
+    detectStorageTrackers,
     evaluateCompliance,
     getRegistrableDomain,
     isThirdPartyCookie,
+    serializeTrackers,
 } from '../src/auditor.js';
+import { generateHtmlReport } from '../src/report.js';
 
 describe('getRegistrableDomain', () => {
     it('normalizes leading dots and subdomains for standard TLDs', () => {
@@ -25,38 +29,79 @@ describe('getRegistrableDomain', () => {
     });
 });
 
-describe('isThirdPartyCookie', () => {
-    it('identifies first-party subdomain and apex cookies correctly', () => {
+describe('isThirdPartyCookie & analyzeCookies', () => {
+    it('identifies first-party vs third-party cookies accurately', () => {
         assert.equal(isThirdPartyCookie('.example.com', ['www.example.com']), false);
         assert.equal(isThirdPartyCookie('app.example.co.in', ['www.example.co.in']), false);
+        assert.equal(isThirdPartyCookie('.doubleclick.net', ['www.example.com']), true);
     });
 
-    it('flags external domain cookies as third-party', () => {
-        assert.equal(isThirdPartyCookie('.doubleclick.net', ['www.example.com']), true);
-        assert.equal(isThirdPartyCookie('facebook.com', ['example.com']), true);
+    it('calculates cookie lifetimes and flags >365-day cookies', () => {
+        const nowMs = 1_700_000_000_000;
+        const nowSec = nowMs / 1000;
+        const result = analyzeCookies(
+            [
+                { name: 'sid', domain: 'example.com', expires: -1, secure: true, httpOnly: true, sameSite: 'Lax' },
+                { name: '_ga', domain: '.example.com', expires: nowSec + 730 * 86400, secure: false, httpOnly: false, sameSite: 'None' },
+                { name: 'IDE', domain: '.doubleclick.net', expires: nowSec + 390 * 86400, secure: true, httpOnly: true, sameSite: 'None' },
+            ],
+            ['www.example.com'],
+            nowMs
+        );
+
+        assert.equal(result.totalCookies, 3);
+        assert.equal(result.firstPartyCookiesCount, 2);
+        assert.equal(result.thirdPartyCookiesCount, 1);
+        assert.equal(result.excessiveLifetimeCookiesCount, 2);
+        assert.equal(result.insecureCookiesCount, 1);
+    });
+});
+
+describe('detectStorageTrackers', () => {
+    it('identifies known tracking keys in localStorage/sessionStorage', () => {
+        const detected = detectStorageTrackers(['theme', '_ga_ABC123', '_fbp', 'mp_12345_mixpanel', 'user_cart']);
+        assert.equal(detected.length, 3);
+        assert.deepEqual(
+            detected.map((d) => d.vendor),
+            ['Google Analytics', 'Meta Pixel', 'Mixpanel']
+        );
     });
 });
 
 describe('classifyRequestForTrackers', () => {
-    it('detects known analytics, ads, and session-replay requests and deduplicates counts', () => {
+    it('detects all 18 supported tracker families and deduplicates counts', () => {
         const hits = new Map();
 
-        classifyRequestForTrackers('https://www.googletagmanager.com/gtag/js?id=G-12345', hits);
-        classifyRequestForTrackers('https://www.google-analytics.com/g/collect?v=2', hits);
-        classifyRequestForTrackers('https://connect.facebook.net/en_US/fbevents.js', hits);
-        classifyRequestForTrackers('https://www.clarity.ms/tag/abc123', hits);
-        classifyRequestForTrackers('https://static.hotjar.com/c/hotjar-123.js', hits);
-        classifyRequestForTrackers('https://analytics.tiktok.com/i18n/pixel/events.js', hits);
-        classifyRequestForTrackers('https://snap.licdn.com/li.lms-analytics/insight.min.js', hits);
-        classifyRequestForTrackers('https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js', hits);
-        classifyRequestForTrackers('https://cdn.segment.com/analytics.js/v1/key/analytics.min.js', hits);
-        classifyRequestForTrackers('https://stats.g.doubleclick.net/j/collect', hits);
-        classifyRequestForTrackers('https://example.com/assets/app.js', hits);
+        const urls = [
+            'https://www.googletagmanager.com/gtag/js?id=G-12345',
+            'https://www.google-analytics.com/g/collect?v=2',
+            'https://www.googleadservices.com/pagead/conversion/123',
+            'https://connect.facebook.net/en_US/fbevents.js',
+            'https://www.clarity.ms/tag/abc123',
+            'https://static.hotjar.com/c/hotjar-123.js',
+            'https://analytics.tiktok.com/i18n/pixel/events.js',
+            'https://snap.licdn.com/li.lms-analytics/insight.min.js',
+            'https://ct.pinterest.com/v3/?tid=123',
+            'https://static.ads-twitter.com/uwt.js',
+            'https://sc-static.net/scevent.min.js',
+            'https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js',
+            'https://cdn.segment.com/analytics.js/v1/key/analytics.min.js',
+            'https://cdn.amplitude.com/libs/analytics-browser-2.0.0-min.js.gz',
+            'https://us.i.posthog.com/e/',
+            'https://cdn.heapanalytics.com/js/heap-123.js',
+            'https://edge.fullstory.com/s/fs.js',
+            'https://js.hs-scripts.com/12345.js',
+            'https://stats.g.doubleclick.net/j/collect',
+            'https://example.com/assets/app.js',
+        ];
 
-        assert.equal(hits.size, 9);
+        for (const url of urls) {
+            classifyRequestForTrackers(url, hits);
+        }
+
+        const serialized = serializeTrackers(hits);
+        assert.equal(serialized.length, 18);
         assert.equal(hits.get('Google Analytics / GTM')?.requestCount, 2);
-        assert.equal(hits.get('Meta Pixel')?.requestCount, 1);
-        assert.equal(hits.get('DoubleClick')?.requestCount, 1);
     });
 
     it('ignores non-HTTP URLs and invalid URLs safely', () => {
@@ -68,7 +113,7 @@ describe('classifyRequestForTrackers', () => {
 });
 
 describe('evaluateCompliance', () => {
-    it('returns Low when no trackers or third-party cookies exist and privacy policy is present', () => {
+    it('returns Low and score 100 when clean and privacy policy is present', () => {
         const result = evaluateCompliance({
             hasConsentBanner: false,
             detectedCmp: null,
@@ -79,42 +124,77 @@ describe('evaluateCompliance', () => {
         });
 
         assert.equal(result.complianceRiskLevel, 'Low');
-        assert.equal(result.findings.length, 1);
+        assert.equal(result.complianceScore, 100);
     });
 
-    it('returns Medium when only the privacy policy link is missing on an otherwise clean page', () => {
+    it('flags missing first-layer Reject button as dark pattern risk', () => {
         const result = evaluateCompliance({
-            hasConsentBanner: false,
-            detectedCmp: null,
-            hasPrivacyPolicyLink: false,
+            hasConsentBanner: true,
+            detectedCmp: 'OneTrust',
+            hasFirstLayerRejectButton: false,
+            consentRespectStatus: 'No Reject Button',
+            hasPrivacyPolicyLink: true,
             totalCookies: 0,
             thirdPartyCookiesCount: 0,
             detectedTrackers: [],
         });
 
         assert.equal(result.complianceRiskLevel, 'Medium');
-        assert.match(result.findings[0], /Missing Privacy Policy link/);
+        assert.equal(result.complianceScore, 85);
+        assert.match(result.findings[0], /Dark pattern risk/);
     });
 
-    it('returns High when trackers fire pre-consent even with a CMP banner present', () => {
+    it('flags Reject-All violations and Consent Mode Default Granted as High risk', () => {
         const result = evaluateCompliance({
             hasConsentBanner: true,
-            detectedCmp: 'OneTrust',
+            detectedCmp: 'Cookiebot',
+            hasFirstLayerRejectButton: true,
+            consentRespectStatus: 'Violated',
+            postRejectTrackers: [{ name: 'Meta Pixel', requestCount: 1 }],
+            postRejectThirdPartyCookiesCount: 1,
             hasPrivacyPolicyLink: true,
-            totalCookies: 4,
-            thirdPartyCookiesCount: 2,
-            detectedTrackers: [
-                {
-                    name: 'Google Analytics / GTM',
-                    category: 'Analytics & Tag Management',
-                    requestCount: 2,
-                    domains: ['www.googletagmanager.com'],
-                },
-            ],
+            consentModeV2: 'Default Granted',
+            totalCookies: 3,
+            thirdPartyCookiesCount: 1,
+            excessiveLifetimeCookiesCount: 1,
+            storageTrackingKeysCount: 2,
+            detectedTrackers: [{ name: 'Meta Pixel', category: 'Advertising', requestCount: 2, domains: ['connect.facebook.net'] }],
         });
 
         assert.equal(result.complianceRiskLevel, 'High');
-        assert.equal(result.findings.length, 2);
-        assert.match(result.findings[0], /OneTrust/);
+        assert.ok(result.complianceScore <= 20);
+        assert.ok(result.findings.some((f) => /Reject All/i.test(f)));
+        assert.ok(result.findings.some((f) => /Consent Mode v2/i.test(f)));
+    });
+});
+
+describe('generateHtmlReport', () => {
+    it('renders executive report and escapes untrusted HTML characters', () => {
+        const html = generateHtmlReport([
+            {
+                scannedUrl: 'https://example.com/?q=<script>alert(1)</script>',
+                timestamp: '2026-12-18T00:00:00.000Z',
+                complianceRiskLevel: 'High',
+                complianceScore: 45,
+                hasConsentBanner: true,
+                detectedCmp: 'OneTrust',
+                hasFirstLayerRejectButton: true,
+                consentRespectStatus: 'Violated',
+                hasPrivacyPolicyLink: true,
+                consentModeV2: 'Default Denied',
+                totalCookies: 2,
+                thirdPartyCookiesCount: 1,
+                storageTrackingKeysCount: 1,
+                detectedTrackers: [
+                    { name: 'Meta Pixel', category: 'Advertising', requestCount: 2, domains: ['connect.facebook.net'] },
+                ],
+                findings: ['Test finding <img src=x>'],
+            },
+        ]);
+
+        assert.match(html, /Website Privacy, Cookie &amp; DPDP\/GDPR Audit Report/);
+        assert.ok(!html.includes('<script>alert(1)</script>'));
+        assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+        assert.ok(html.includes('Meta Pixel'));
     });
 });

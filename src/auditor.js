@@ -14,6 +14,15 @@ export const TRACKER_SIGNATURES = [
         ],
     },
     {
+        name: 'Google Ads Conversion',
+        category: 'Advertising & Conversion Tracking',
+        patterns: [
+            /(^|\.)googleadservices\.com/i,
+            /(^|\.)googlesyndication\.com/i,
+            /\/pagead\/conversion/i,
+        ],
+    },
+    {
         name: 'Meta Pixel',
         category: 'Advertising & Conversion Tracking',
         patterns: [
@@ -55,6 +64,31 @@ export const TRACKER_SIGNATURES = [
         ],
     },
     {
+        name: 'Pinterest Tag',
+        category: 'Advertising & Conversion Tracking',
+        patterns: [
+            /(^|\.)ct\.pinterest\.com/i,
+            /s\.pinimg\.com\/ct\/core\.js/i,
+        ],
+    },
+    {
+        name: 'X (Twitter) Pixel',
+        category: 'Advertising & Conversion Tracking',
+        patterns: [
+            /(^|\.)static\.ads-twitter\.com/i,
+            /(^|\.)analytics\.twitter\.com/i,
+            /t\.co\/i\/adsct/i,
+        ],
+    },
+    {
+        name: 'Snapchat Pixel',
+        category: 'Advertising & Conversion Tracking',
+        patterns: [
+            /(^|\.)sc-static\.net/i,
+            /(^|\.)tr\.snapchat\.com/i,
+        ],
+    },
+    {
         name: 'Mixpanel',
         category: 'Product Analytics',
         patterns: [
@@ -73,12 +107,72 @@ export const TRACKER_SIGNATURES = [
         ],
     },
     {
+        name: 'Amplitude',
+        category: 'Product Analytics',
+        patterns: [
+            /(^|\.)cdn\.amplitude\.com/i,
+            /(^|\.)api2?\.amplitude\.com/i,
+        ],
+    },
+    {
+        name: 'PostHog',
+        category: 'Product Analytics & Session Replay',
+        patterns: [
+            /(^|\.)app\.posthog\.com/i,
+            /(^|\.)(us|eu)\.i\.posthog\.com/i,
+            /(^|\.)(us|eu)-assets\.i\.posthog\.com/i,
+        ],
+    },
+    {
+        name: 'Heap Analytics',
+        category: 'Product Analytics',
+        patterns: [
+            /(^|\.)heapanalytics\.com/i,
+            /(^|\.)cdn\.heapanalytics\.com/i,
+        ],
+    },
+    {
+        name: 'FullStory',
+        category: 'Session Replay & Behavior Analytics',
+        patterns: [
+            /(^|\.)fullstory\.com/i,
+            /(^|\.)rs\.fullstory\.com/i,
+        ],
+    },
+    {
+        name: 'HubSpot Tracking',
+        category: 'Marketing Automation & Analytics',
+        patterns: [
+            /(^|\.)js\.hs-scripts\.com/i,
+            /(^|\.)js\.hs-analytics\.net/i,
+            /(^|\.)track\.hubspot\.com/i,
+        ],
+    },
+    {
         name: 'DoubleClick',
         category: 'Advertising & Retargeting',
         patterns: [
             /(^|\.)doubleclick\.net/i,
         ],
     },
+];
+
+/**
+ * Common tracking key prefixes/patterns in localStorage and sessionStorage.
+ */
+const STORAGE_TRACKER_PATTERNS = [
+    { pattern: /^_ga($|_)/i, vendor: 'Google Analytics' },
+    { pattern: /^_gid$/i, vendor: 'Google Analytics' },
+    { pattern: /^_fbp$|^_fbc$/i, vendor: 'Meta Pixel' },
+    { pattern: /^_clck$|^_clsk$/i, vendor: 'Microsoft Clarity' },
+    { pattern: /^_hj|^hj/i, vendor: 'Hotjar' },
+    { pattern: /^mp_/i, vendor: 'Mixpanel' },
+    { pattern: /^ajs_/i, vendor: 'Segment' },
+    { pattern: /^AMP_|^amplitude_/i, vendor: 'Amplitude' },
+    { pattern: /^ph_/i, vendor: 'PostHog' },
+    { pattern: /^_ttp$|^ttclid$/i, vendor: 'TikTok Pixel' },
+    { pattern: /^li_fat_id$/i, vendor: 'LinkedIn Insight' },
+    { pattern: /^__hstc$|^hubspotutk$/i, vendor: 'HubSpot' },
 ];
 
 /**
@@ -105,7 +199,6 @@ export function getRegistrableDomain(rawDomain) {
     const cleaned = rawDomain.trim().toLowerCase().replace(/^\.+/, '').replace(/\.+$/, '');
     if (!cleaned) return '';
 
-    // IPv4/IPv6 addresses or localhost should be compared verbatim.
     if (cleaned === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(cleaned) || cleaned.includes(':')) {
         return cleaned;
     }
@@ -137,6 +230,67 @@ export function isThirdPartyCookie(cookieDomain, firstPartyHosts) {
         const hostBase = getRegistrableDomain(host);
         return hostBase && cookieBase === hostBase;
     });
+}
+
+/**
+ * Analyze Playwright cookies for third-party status, security flags, and excessive lifetimes (> 365 days).
+ * @param {Array<import('playwright').Cookie>} cookies
+ * @param {string[]} firstPartyHosts
+ * @param {number} [nowMs]
+ */
+export function analyzeCookies(cookies, firstPartyHosts, nowMs = Date.now()) {
+    const nowSeconds = nowMs / 1000;
+    const maxRecommendedDays = 365;
+
+    const details = cookies.map((cookie) => {
+        const thirdParty = isThirdPartyCookie(cookie.domain, firstPartyHosts);
+        const isSession = !cookie.expires || cookie.expires <= 0;
+        const expiresDays = isSession ? 0 : Math.max(0, Math.round((cookie.expires - nowSeconds) / 86400));
+        const excessiveLifetime = !isSession && expiresDays > maxRecommendedDays;
+
+        return {
+            name: cookie.name,
+            domain: cookie.domain,
+            isThirdParty: thirdParty,
+            secure: Boolean(cookie.secure),
+            httpOnly: Boolean(cookie.httpOnly),
+            sameSite: cookie.sameSite || 'None',
+            expiresDays,
+            excessiveLifetime,
+        };
+    });
+
+    return {
+        totalCookies: details.length,
+        firstPartyCookiesCount: details.filter((c) => !c.isThirdParty).length,
+        thirdPartyCookiesCount: details.filter((c) => c.isThirdParty).length,
+        excessiveLifetimeCookiesCount: details.filter((c) => c.excessiveLifetime).length,
+        insecureCookiesCount: details.filter((c) => !c.secure).length,
+        cookies: details,
+    };
+}
+
+/**
+ * Classify localStorage/sessionStorage keys against known tracking identifier patterns.
+ * @param {string[]} keys
+ * @returns {Array<{ key: string, vendor: string }>}
+ */
+export function detectStorageTrackers(keys) {
+    const matched = [];
+    const seen = new Set();
+
+    for (const key of keys) {
+        if (!key || seen.has(key)) continue;
+        for (const rule of STORAGE_TRACKER_PATTERNS) {
+            if (rule.pattern.test(key)) {
+                seen.add(key);
+                matched.push({ key, vendor: rule.vendor });
+                break;
+            }
+        }
+    }
+
+    return matched;
 }
 
 /**
@@ -176,74 +330,129 @@ export function classifyRequestForTrackers(requestUrl, trackerHits) {
 }
 
 /**
- * Evaluate compliance risk level and generate actionable DPDP/GDPR findings.
+ * Convert a tracker Map into a clean serializable array.
+ * @param {Map<string, { name: string, category: string, requestCount: number, domains: Set<string> }>} trackerHits
+ */
+export function serializeTrackers(trackerHits) {
+    return Array.from(trackerHits.values()).map((hit) => ({
+        name: hit.name,
+        category: hit.category,
+        requestCount: hit.requestCount,
+        domains: Array.from(hit.domains),
+    }));
+}
+
+/**
+ * Evaluate compliance risk level, 0-100 health score, and actionable DPDP/GDPR findings.
  * @param {object} audit
- * @param {boolean} audit.hasConsentBanner
- * @param {string | null} audit.detectedCmp
- * @param {boolean} audit.hasPrivacyPolicyLink
- * @param {number} audit.totalCookies
- * @param {number} audit.thirdPartyCookiesCount
- * @param {Array<{ name: string, category: string, requestCount: number, domains: string[] }>} audit.detectedTrackers
- * @returns {{ complianceRiskLevel: 'Low' | 'Medium' | 'High', findings: string[] }}
+ * @returns {{ complianceRiskLevel: 'Low' | 'Medium' | 'High', complianceScore: number, findings: string[] }}
  */
 export function evaluateCompliance({
     hasConsentBanner,
     detectedCmp,
+    hasFirstLayerRejectButton = null,
+    consentRespectStatus = 'Not Tested',
+    postRejectTrackers = [],
+    postRejectThirdPartyCookiesCount = 0,
     hasPrivacyPolicyLink,
     totalCookies,
     thirdPartyCookiesCount,
+    excessiveLifetimeCookiesCount = 0,
+    storageTrackingKeysCount = 0,
+    consentModeV2 = 'Not Detected',
     detectedTrackers,
 }) {
     const findings = [];
-    let riskScore = 0;
+    let penalty = 0;
 
     if (detectedTrackers.length > 0) {
         const trackerNames = detectedTrackers.map((t) => t.name).join(', ');
         if (hasConsentBanner) {
             findings.push(
-                `Pre-consent tracking violation: ${detectedTrackers.length} tracker(s) (${trackerNames}) fired network requests before any user consent interaction, even though a consent banner (${detectedCmp}) is present. Under GDPR (Art. 6/7 & ePrivacy) and India's DPDP Act (Sec. 6), non-essential trackers must be blocked until affirmative consent is given.`
+                `Pre-consent tracking violation: ${detectedTrackers.length} tracker(s) (${trackerNames}) fired network requests before any user consent interaction, even though a consent banner (${detectedCmp || 'CMP'}) is present. Under GDPR (Art. 6/7 & ePrivacy) and India's DPDP Act (Sec. 6), non-essential trackers must be blocked until affirmative consent is given.`
             );
         } else {
             findings.push(
                 `Unconsented third-party tracking: ${detectedTrackers.length} tracker(s) (${trackerNames}) fired network requests on initial load without a visible cookie consent banner. This violates prior-consent obligations under GDPR/ePrivacy and affirmative consent requirements under India's DPDP Act.`
             );
         }
-        riskScore += 3;
+        penalty += 35 + Math.min(15, (detectedTrackers.length - 1) * 5);
+    }
+
+    if (consentRespectStatus === 'Violated') {
+        const postNames = postRejectTrackers.map((t) => t.name).join(', ');
+        findings.push(
+            `Consent rejection ignored ("Reject All" failure): After clicking the banner's reject/decline control, ${postRejectTrackers.length} tracker(s) (${postNames || 'third-party cookies'}) and ${postRejectThirdPartyCookiesCount} third-party cookie(s) remained active.`
+        );
+        penalty += 25;
+    } else if (hasConsentBanner && hasFirstLayerRejectButton === false) {
+        findings.push(
+            `Dark pattern risk: The visible consent banner (${detectedCmp || 'CMP'}) presents an accept option without an equally accessible first-layer "Reject All" / "Decline" button, which regulators under GDPR/EDPB flag as coercive design.`
+        );
+        penalty += 15;
     }
 
     if (thirdPartyCookiesCount > 0) {
         findings.push(
             `Pre-consent third-party cookies: ${thirdPartyCookiesCount} third-party cookie(s) were set on initial page load prior to user consent, creating cross-site tracking exposure under GDPR and DPDP rules.`
         );
-        riskScore += 2;
+        penalty += 20;
     }
 
-    if (!hasConsentBanner && (totalCookies > 0 || detectedTrackers.length > 0)) {
+    if (!hasConsentBanner && (totalCookies > 0 || detectedTrackers.length > 0 || storageTrackingKeysCount > 0)) {
         findings.push(
-            'Missing Consent Management Platform (CMP): No visible cookie consent banner was detected prior to user interaction while cookies or trackers were active.'
+            'Missing Consent Management Platform (CMP): No visible cookie consent banner was detected prior to user interaction while cookies, storage identifiers, or trackers were active.'
         );
-        riskScore += 2;
+        penalty += 20;
+    }
+
+    if (storageTrackingKeysCount > 0) {
+        findings.push(
+            `Pre-consent browser storage identifiers: ${storageTrackingKeysCount} known tracking key(s) were written to localStorage/sessionStorage on initial load before user consent.`
+        );
+        penalty += 10;
+    }
+
+    if (excessiveLifetimeCookiesCount > 0) {
+        findings.push(
+            `Excessive cookie lifetime: ${excessiveLifetimeCookiesCount} cookie(s) have an expiration exceeding 365 days, above typical GDPR/ePrivacy retention guidance.`
+        );
+        penalty += 8;
+    }
+
+    if (consentModeV2 === 'Default Granted') {
+        findings.push(
+            'Google Consent Mode v2 misconfiguration: Consent defaults appear set to "granted" prior to user choice instead of "denied".'
+        );
+        penalty += 15;
     }
 
     if (!hasPrivacyPolicyLink) {
         findings.push(
             'Missing Privacy Policy link: No link to a Privacy Policy or Privacy Notice was found on the page. Notice and transparency disclosures are mandatory under GDPR Art. 13 and India DPDP Act Sec. 5.'
         );
-        riskScore += totalCookies > 0 || detectedTrackers.length > 0 ? 2 : 1;
+        penalty += totalCookies > 0 || detectedTrackers.length > 0 ? 15 : 10;
     }
 
     if (findings.length === 0) {
         findings.push(
-            'No pre-consent third-party trackers or third-party cookies were detected on initial load, and a Privacy Policy link is present.'
+            'No pre-consent third-party trackers, storage identifiers, or third-party cookies were detected on initial load, and a Privacy Policy link is present.'
         );
     }
 
+    const complianceScore = Math.max(0, Math.min(100, 100 - penalty));
+
     let complianceRiskLevel = 'Low';
-    if (riskScore >= 3) {
+    if (
+        detectedTrackers.length > 0 ||
+        thirdPartyCookiesCount > 0 ||
+        consentRespectStatus === 'Violated' ||
+        complianceScore < 65
+    ) {
         complianceRiskLevel = 'High';
-    } else if (riskScore >= 1) {
+    } else if (findings.length > 1 || !hasPrivacyPolicyLink || complianceScore < 95) {
         complianceRiskLevel = 'Medium';
     }
 
-    return { complianceRiskLevel, findings };
+    return { complianceRiskLevel, complianceScore, findings };
 }

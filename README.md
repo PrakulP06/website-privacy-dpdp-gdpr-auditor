@@ -1,142 +1,135 @@
 # Website Privacy, Cookie & DPDP/GDPR Tracker Auditor
 
-**Check if any website sets cookies or fires third-party trackers before user consent.** Run an automated, vendor-neutral **GDPR cookie compliance checker** and **India DPDP Act website privacy audit** powered by a real headless Chromium browser (`PlaywrightCrawler`)—not a static HTML scraper.
+**Check if any website tracks visitors before consent—and verify whether clicking "Reject All" actually stops the trackers.**
 
-Unlike Consent Management Platform (CMP) vendor scanners designed to upsell their own banners, this **Website Privacy, Cookie & DPDP/GDPR Tracker Auditor** gives developers, agencies, and privacy teams an independent runtime inspection of what actually loads in the browser *before* a visitor clicks **Accept** or **Reject**.
-
----
-
-## Why Use a Headless Browser Privacy & Cookie Audit Tool?
-
-Static scanners miss JavaScript-injected pixels, deferred tag managers, and Shadow DOM cookie banners. By launching real headless Chromium and intercepting live network requests from the start of navigation (`DOMContentLoaded` + configurable `waitSeconds`), this **pre-consent tracker detector** catches:
-
-- **Pre-consent tracking leaks** firing before any user interaction
-- **Third-party cookies** dropped on cold page load (with accurate subdomain and multi-part suffix handling such as `.co.uk` and `.co.in`)
-- **Hidden or broken CMP banners** across the live DOM, open Shadow DOMs, and child iframes
-- **Missing Privacy Policy / Privacy Notice disclosures** required under **India's DPDP Act (2023) & DPDP Rules** (Sections 5 & 6) and **EU GDPR / ePrivacy Directive**
+This vendor-neutral **GDPR cookie compliance checker** and **India DPDP Act website privacy scanner** launches real headless Chromium (`PlaywrightCrawler`) in isolated incognito sessions to audit both **cold pre-consent page loads** and **post-rejection behavior**, outputting clean spreadsheets, JSON/API data, and a **print-ready Executive HTML Report (`REPORT.html`)**.
 
 ---
 
-## Who Is This For? (Use Cases)
+## Why This Beats Basic & Static Cookie Scanners
 
-- **Marketing & Web Agencies:** Audit client websites before launch or run automated compliance checks via API/Make/Zapier without paying per-domain CMP scanner lock-in fees.
-- **Indian Startups & Data Fiduciaries (DPDP Act Readiness):** Verify that analytics and ad pixels are suppressed until explicit opt-in consent is given, ahead of full DPDP enforcement timelines.
-- **EU/UK Businesses & DPOs (GDPR / ePrivacy Audits):** Generate clean, timestamped technical evidence of pre-consent cookies, unblocked tracking requests, and missing privacy notices.
-- **Privacy & SEO Consultants (Lead Generation):** Run structured audits across prospect websites, export JSON/CSV/Excel reports, and pinpoint exact pre-consent violations.
-- **Developers & QA Engineers:** Integrate the Actor into scheduled monitoring or CI workflows to catch accidental tag-manager leaks after website deployments.
+Most cheap scanners only fetch static HTML or stop after checking whether a cookie banner exists. Modern tag managers inject pixels dynamically—and many broken CMP banners keep firing trackers even after a visitor clicks **Reject All**.
+
+- **Pre-Consent + "Reject All" Enforcement Testing:** Captures trackers and cookies before any click, then automatically clicks **Reject All / Decline**, reloads with preference cookies preserved, and verifies whether trackers actually stopped.
+- **Banner Dark-Pattern Detection:** Checks whether a visible banner gives visitors an equal first-layer **Reject / Decline** button alongside Accept.
+- **18 Major Ad, Analytics & Session-Replay Vendors:** Detects Google Analytics / GTM, Google Ads Conversion, Meta Pixel, Microsoft Clarity, Hotjar, TikTok Pixel, LinkedIn Insight, Pinterest Tag, X (Twitter) Pixel, Snapchat Pixel, Mixpanel, Segment, Amplitude, PostHog, Heap, FullStory, HubSpot, and DoubleClick.
+- **Cookies, Lifetimes & Browser Storage Audit:** Classifies first-party vs. third-party cookies (supporting `.co.uk`, `.co.in`, etc.), flags cookies expiring beyond 365 days, and inspects `localStorage`/`sessionStorage` for tracking keys (`_ga`, `_fbp`, `_clck`, `_hj`, `mp_`, `ajs_`, etc.).
+- **Google Consent Mode v2 Check:** Inspects `dataLayer` and inline `gtag('consent', 'default', ...)` configuration for `Default Denied` vs. `Default Granted`.
+- **Batch URLs, Multi-Page Crawling & Proxy Support:** Audit one URL (`targetUrl`) or hundreds of websites (`startUrls`), optionally crawl high-value internal pages (`/pricing`, `/checkout`, `/privacy`, `/signup`, `/contact`), and enable Apify Proxy for WAF-protected sites.
+- **Client-Ready Reports (No Ugly Spreadsheets):** Exports clean summary columns for Excel/CSV plus a styled **`REPORT.html`** you can open and save directly as a client PDF.
 
 ---
 
-## What This GDPR & DPDP Cookie Scanner Detects
+## Who Is This For?
 
-### 1. Pre-Consent Network Trackers (9 Major Categories & Vendors)
-Intercepts outbound HTTP/HTTPS requests on initial load to detect scripts, beacons, and pixels from:
-- **Analytics & Tag Management:** Google Analytics / Google Tag Manager (`google-analytics.com`, `analytics.google.com`, `googletagmanager.com`, `/gtag/js`, `/g/collect`)
-- **Advertising & Conversion Pixels:** Meta Pixel (`connect.facebook.net`, `facebook.com/tr`, `fbevents.js`), TikTok Pixel (`analytics.tiktok.com`), LinkedIn Insight (`snap.licdn.com`, `px.ads.linkedin.com`), DoubleClick (`doubleclick.net`)
-- **Session Replay & Product Analytics:** Microsoft Clarity (`clarity.ms`), Hotjar (`hotjar.com`, `hotjar.io`), Mixpanel (`cdn.mxpnl.com`, `api-js.mixpanel.com`), Segment (`cdn.segment.com`, `api.segment.io`)
-
-### 2. Cookie Consent Banners & CMPs (Pre-Click)
-Checks visible DOM containers, open Shadow DOM elements, and child iframes prior to any click for:
-- **OneTrust**, **Cookiebot**, **CookieYes**, **Didomi**, and **Quantcast**
-- Generic visible cookie/consent banners containing consent/accept/reject controls
-
-### 3. First-Party vs. Third-Party Cookies & Privacy Policy Links
-- Captures browser cookies via Playwright's context (`totalCookies` and `thirdPartyCookiesCount`) and compares registrable domains against both initial and redirected hostnames.
-- Scans anchor links (`a[href]`) for **Privacy Policy**, **Privacy Notice**, **Data Protection**, and **Your Privacy Choices** disclosures.
+- **Marketing & Web Agencies:** Audit client sites before launch, catch silent pixel leaks, and deliver polished `REPORT.html` / PDF compliance reports.
+- **Indian Startups & Data Fiduciaries (DPDP Act Readiness):** Verify explicit opt-in compliance and privacy notice links under India's **DPDP Act (Sections 5 & 6)** and **DPDP Rules**.
+- **EU / UK Businesses & DPOs (GDPR / ePrivacy):** Catch pre-consent cookies, Consent Mode v2 misconfigurations, excessive cookie lifetimes, and missing first-layer Reject buttons.
+- **Privacy & SEO Consultants:** Run batch audits across prospect domains and generate structured, score-ranked compliance findings.
+- **QA & DevOps Engineers:** Schedule recurring scans or trigger runs via REST API, Make, Zapier, or n8n after website deployments.
 
 ---
 
 ## Input Parameters
 
-Configure each run with simple JSON or the Apify Console form:
-
-| Field | Type | Required | Default | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| **`targetUrl`** | `string` | Yes | — | Full `http://` or `https://` URL of the webpage to audit on initial load. |
-| **`waitSeconds`** | `integer` | No | `3` | Seconds (`0`–`60`) to wait after `DOMContentLoaded` so deferred analytics scripts, ad pixels, and CMP banners finish loading. |
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| **`targetUrl`** | `string` | `https://example.com` | Single `http://` or `https://` URL to audit (use this or `startUrls`). |
+| **`startUrls`** | `array` | `[]` | Batch list of URLs to audit in a single run. |
+| **`maxPagesPerSite`** | `integer` | `1` | Pages to audit per site (`1` = landing page only; up to `50` crawls key internal routes). |
+| **`testRejectConsent`** | `boolean` | `true` | Automatically clicks **Reject All / Decline** (when present) and verifies whether trackers stop. |
+| **`waitSeconds`** | `integer` | `3` | Seconds (`0`–`60`) to wait after `DOMContentLoaded` for deferred tags and CMPs. |
+| **`proxyConfiguration`** | `object` | Off | Optional Apify Proxy settings for bot-protected websites. |
 
 ### Example Input
 
 ```json
 {
   "targetUrl": "https://example-shop.com",
-  "waitSeconds": 4
+  "maxPagesPerSite": 3,
+  "testRejectConsent": true,
+  "waitSeconds": 3
 }
 ```
 
 ---
 
-## Output Example (Export as JSON, CSV, Excel, or API)
+## Output & Reports
 
-Every run of **Website Privacy, Cookie & DPDP/GDPR Tracker Auditor** saves a structured record to the default Apify Dataset, ready to download in **JSON, CSV, Excel, or JSONL** or consume via REST API:
+Every run produces:
+1. **Structured Dataset (JSON, CSV, Excel, JSONL, API)** — including both detailed arrays and flat Excel-ready summary columns (`detectedTrackersSummary`, `findingsSummary`).
+2. **Executive HTML Report (`REPORT.html`)** — open directly in Apify's Output/Storage tab and print to PDF for clients.
+3. **Run Summary (`SUMMARY.json`)** — quick breakdown of audited pages by High / Medium / Low risk.
+
+### Example Dataset Item
 
 ```json
 {
   "scannedUrl": "https://example-shop.com/",
-  "timestamp": "2026-12-17T05:49:37.678Z",
-  "hasConsentBanner": true,
-  "hasPrivacyPolicyLink": true,
-  "totalCookies": 1,
-  "thirdPartyCookiesCount": 0,
-  "detectedTrackers": [
-    {
-      "name": "Google Analytics / GTM",
-      "category": "Analytics & Tag Management",
-      "requestCount": 5,
-      "domains": [
-        "metrics.example-shop.com",
-        "www.googletagmanager.com",
-        "www.google-analytics.com"
-      ]
-    }
-  ],
+  "timestamp": "2026-12-18T02:30:00.000Z",
   "complianceRiskLevel": "High",
-  "findings": [
-    "Pre-consent tracking violation: 1 tracker(s) (Google Analytics / GTM) fired network requests before any user consent interaction, even though a consent banner (OneTrust) is present. Under GDPR (Art. 6/7 & ePrivacy) and India's DPDP Act (Sec. 6), non-essential trackers must be blocked until affirmative consent is given."
-  ]
+  "complianceScore": 45,
+  "hasConsentBanner": true,
+  "detectedCmp": "OneTrust",
+  "hasFirstLayerRejectButton": true,
+  "consentRespectStatus": "Violated",
+  "postRejectTrackersCount": 1,
+  "postRejectThirdPartyCookiesCount": 0,
+  "hasPrivacyPolicyLink": true,
+  "consentModeV2": "Default Denied",
+  "totalCookies": 3,
+  "firstPartyCookiesCount": 2,
+  "thirdPartyCookiesCount": 1,
+  "excessiveLifetimeCookiesCount": 1,
+  "storageTrackingKeysCount": 2,
+  "detectedTrackersSummary": "Google Analytics / GTM (3), Meta Pixel (2)",
+  "findingsSummary": "Pre-consent tracking violation... | Consent rejection ignored..."
 }
 ```
 
-### How `complianceRiskLevel` Is Calculated
-- **`High`**: Pre-consent trackers fired on initial load (with or without a consent banner), third-party cookies were dropped before consent, or cookies/trackers are active without a Privacy Policy link.
-- **`Medium`**: No pre-consent trackers or third-party cookies were detected, but either a Privacy Policy link is missing or first-party cookies were set without a visible consent banner.
-- **`Low`**: No pre-consent trackers or third-party cookies were detected on initial load, and a Privacy Policy link is present.
-
----
-
-## Automations, API & No-Code Integrations
-
-- **Scheduled Compliance Monitoring:** Schedule weekly or daily runs in Apify Console to detect new unauthorized marketing pixels immediately after site updates.
-- **REST API & Webhooks:** Trigger scans programmatically from your SaaS backend, CI/CD checks, or internal compliance dashboards.
-- **Make, Zapier & n8n:** Feed target URLs from Google Sheets or your CRM and route `complianceRiskLevel` and `findings` straight into Slack alerts or client reports.
+### Privacy Score (`0`–`100`) & Risk Levels
+- **`High` Risk:** Pre-consent trackers fired, third-party cookies were set before consent, "Reject All" failed to block trackers, or overall score dropped below `65`.
+- **`Medium` Risk:** No pre-consent trackers or third-party cookies, but a Privacy Policy link is missing, storage keys/first-party cookies lack a banner, or a first-layer Reject button is missing.
+- **`Low` Risk:** Clean initial load with no pre-consent trackers, third-party cookies, or dark patterns, and a Privacy Policy link is present.
 
 ---
 
 ## Frequently Asked Questions (FAQ)
 
-### Does this check cookies and trackers *before* clicking "Accept"?
-Yes. The auditor intentionally performs **zero clicks** before inspecting cookies, network requests, and the DOM. That lets you catch scripts that fire illegally prior to affirmative user consent.
+### Does this test both initial load AND clicking "Reject All"?
+Yes. It inspects initial cold-load network requests, cookies, storage, and DOM banners first—and when `testRejectConsent` is enabled, it clicks **Reject All / Decline**, reloads with preference cookies intact, and checks whether trackers actually stopped.
 
-### Does it work for both EU GDPR and India's DPDP Act?
-Yes. Both **GDPR / ePrivacy Directive** and **India's Digital Personal Data Protection (DPDP) Act (Sections 5 & 6)** require clear notice and prior affirmative opt-in before non-essential tracking or personal data collection occurs. Findings explicitly map pre-consent violations and missing privacy notices to those obligations.
+### Does this work for both EU GDPR and India's DPDP Act?
+Yes. Both **EU GDPR / ePrivacy** and **India's DPDP Act (Sections 5 & 6)** require clear prior notice and affirmative opt-in before non-essential tracking begins.
 
-### Why use this instead of a free CMP vendor's cookie checker?
-Commercial CMP scanners are built to sell their own paid banner subscriptions and often meter by pageviews or subpages. This Actor is **vendor-neutral**, runs in a real Playwright Chromium engine, outputs clean JSON/CSV/Excel datasets, and integrates directly into APIs and automated workflows.
+### Which CMPs and banners are detected?
+OneTrust, Cookiebot, CookieYes, Didomi, Quantcast, open Shadow DOM CMPs, iframe banners, and visible generic cookie consent banners.
 
-### Does this detect Shadow DOM or iframe cookie banners?
-Yes. In addition to standard DOM selectors for OneTrust, Cookiebot, CookieYes, Didomi, and Quantcast, it inspects open Shadow DOM roots and accessible child iframes for visible cookie consent banners.
+### How do I share clean reports with non-technical clients?
+Open **`REPORT.html`** from the run's **Output / Storage** tab to view or print a clean client-ready PDF, or export the **Privacy Audit Overview** table to Excel/CSV (which now includes flat `detectedTrackersSummary` and `findingsSummary` columns).
 
-### What if a website uses custom/first-party server-side tagging or blocks bots?
-Standard first-party endpoints like `/gtag/js` and `/g/collect` are detected even when served through custom subdomains (e.g., server-side GTM). Note that sites using aggressive WAF/bot-blocking on datacenter IPs may require running from a suitable network environment, and completely custom non-standard tracker paths outside the 9 supported tracker families are not matched.
+---
+
+## What's New in v0.2 (Upgraded from v0.1)
+
+Compared to v0.1 (single-URL pre-consent check only), **v0.2** adds:
+- **Interactive "Reject All" Verification:** Automatically clicks Reject/Decline and reloads to verify whether trackers actually stopped firing.
+- **Dark-Pattern Audit:** Checks whether an equal first-layer Reject button exists alongside Accept.
+- **Batch & Multi-Page Crawling:** Added `startUrls` (multiple domains) and `maxPagesPerSite` (up to 50 internal pages per site).
+- **Doubled Tracker Coverage (9 → 18 Vendors):** Added Google Ads Conversion, HubSpot, Amplitude, PostHog, Heap, FullStory, Pinterest Tag, X/Twitter Pixel, and Snapchat Pixel.
+- **Cookie Lifetime & Browser Storage Audit:** Flags cookies expiring >365 days and tracking keys written to `localStorage`/`sessionStorage`.
+- **Google Consent Mode v2 Check:** Detects `Default Denied` vs. `Default Granted` configurations.
+- **0–100 Privacy Health Score & Proxy Support:** Added numeric scoring plus optional `proxyConfiguration` (Apify Proxy).
+- **Client-Ready Exports:** Added flat Excel summary columns (`detectedTrackersSummary`, `findingsSummary`), `SUMMARY.json`, and a printable **`REPORT.html`**.
 
 ---
 
 ## Get Started
 
-Click **Try for free** above, paste any `targetUrl`, and run your first **DPDP / GDPR website privacy & cookie audit** in seconds. Export clean JSON, CSV, or Excel reports directly from Apify Console or automate recurring weekly scans.
+Click **Try for free**, enter one URL in `targetUrl` (or a batch list in `startUrls`), and run your first **v0.2 DPDP & GDPR audit** in seconds.
 
 ---
 
 ## Disclaimer
 
-This Actor provides an automated technical snapshot of initial-load network requests, cookies, and visible DOM disclosures for engineering, QA, and privacy-ops diagnostics. It does not constitute formal legal advice.
+This Actor provides an automated technical diagnostic of initial-load and post-reject network requests, cookies, storage keys, and visible DOM disclosures. It does not constitute formal legal advice.

@@ -1,25 +1,56 @@
 {
-    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor Input",
+    "title": "Website Privacy, Cookie & DPDP/GDPR Tracker Auditor v0.2",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
         "targetUrl": {
-            "title": "Target URL",
+            "title": "Target URL (Single Page)",
             "type": "string",
-            "description": "The full HTTP/HTTPS URL of the website page to audit on initial load.",
+            "description": "Quick single-URL audit target (http:// or https://). Use this for a single page, or use Start URLs below to audit multiple sites in one run.",
             "editor": "textfield",
             "pattern": "^https?://.+",
             "prefill": "https://example.com"
         },
+        "startUrls": {
+            "title": "Start URLs (Batch Websites)",
+            "type": "array",
+            "description": "Optional list of websites or URLs to audit in a single batch run.",
+            "editor": "requestListSources",
+            "default": []
+        },
+        "maxPagesPerSite": {
+            "title": "Max Pages Per Site",
+            "type": "integer",
+            "description": "Maximum number of pages to audit per website (1 = landing page only; >1 crawls key internal pages like /pricing, /checkout, /privacy, /contact).",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 50,
+            "editor": "number"
+        },
+        "testRejectConsent": {
+            "title": "Test 'Reject All' Consent Enforcement",
+            "type": "boolean",
+            "description": "When a cookie consent banner is detected, click its Reject/Decline button, reload the page, and verify whether trackers and third-party cookies actually stop.",
+            "default": true,
+            "editor": "checkbox"
+        },
         "waitSeconds": {
             "title": "Wait Seconds After Load",
             "type": "integer",
-            "description": "Number of seconds to wait after DOMContentLoaded so deferred trackers, CMP banners, and cookies can initialize.",
+            "description": "Seconds to wait after DOMContentLoaded so deferred analytics scripts, ad pixels, and CMP banners initialize.",
             "default": 3,
             "minimum": 0,
             "maximum": 60,
             "editor": "number"
+        },
+        "proxyConfiguration": {
+            "title": "Proxy Configuration",
+            "type": "object",
+            "description": "Optional Apify Proxy settings to avoid WAF/bot blocking on protected websites.",
+            "editor": "proxy",
+            "default": {
+                "useApifyProxy": false
+            }
         }
-    },
-    "required": ["targetUrl"]
+    }
 }
